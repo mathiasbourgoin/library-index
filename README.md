@@ -173,6 +173,15 @@ rules` (`rules`: the library's usage conventions, shown first by `query-docs`).
 - Selection: the README, then `docs/**/*.md`, then the other root `*.md` (not LICENSE, CHANGELOG, CODE_OF_CONDUCT,
   CONTRIBUTING). Only when there is no markdown besides the README: the public API files chosen by the
   per-language extractors (below).
+- Packages: the READMEs and docs of a repository's sub-packages come after, so that a sub-library is found
+  (`bounty_git` in a monorepo). The manifests are read (see below); an *anchor* is the directory of a public dune
+  library or executable, or the directory of a `package.json`, `Cargo.toml`, `pyproject.toml` or `go.mod` package
+  (never the root, never an `*.opam` directory). For each anchor, the nearest README walking up from it to, excluding,
+  the root is a package README, then the direct `*.md` children of the `docs/` next to it (one level) are package
+  documents. A README in a directory with no public target, a README under a `specs/` or `formal/` directory, and the
+  root README (already a root document) are not package documents. The Api fallback is decided by the root documents
+  alone; package documents are added in both cases. Order: root README, root `docs/**` and `*.md` (or API files),
+  package READMEs, package documents; at most 200 files in all.
 - Source: the local checkout (`git ls-files`, regular files only) when there is one, else the forge through
   GET-only `gh api` / `glab api` calls. A file whose blob id did not change is not fetched again.
 - Chunks: markdown is split at h1–h3 headings; an API file gives one chunk per public item, titled
@@ -185,13 +194,29 @@ rules` (`rules`: the library's usage conventions, shown first by `query-docs`).
 - The root manifests are read too: their package names become the repository's `aliases` (indexed like its name),
   so `resolve-library-id` finds a library by its package name (an opam package named differently from its
   repository, an npm scope, a Cargo crate, …).
+- Manifests: the files the `ocaml-manifest` registry recognises (dune-project, dune, `package.json`, `Cargo.toml`,
+  `pyproject.toml`, `go.mod`, `*.opam`) are read, parsed and merged once per repository; a manifest that does not parse
+  or is not found is ignored. At most `max_manifests` reads per repository and run, in four tiers each ordered by
+  depth then path: `dune-project`, `dune` (only under a directory holding a `dune-project`), the language manifests,
+  `*.opam`. The cap is 600 by default; `LIBRARY_INDEX_MAX_MANIFESTS` (an integer from 1 to 100000, else the default)
+  sets it. Reaching the cap is not a failure: the run is complete, and the summary JSON `docs.notes` (also written to
+  stderr) says `<key>: N manifests not read (cap M)`. From the forge, each non-root manifest is one call outside the
+  60-fetch budget, made only when the repository is due; a read failure other than "not found" is a gap, the run is
+  not complete and no document of that repository is removed in that run (it is retried on the next one).
+- Never read, as documents, manifests or API files: a directory with a `pyvenv.cfg` (a committed virtual
+  environment, whatever its name; a root-level `pyvenv.cfg` is ignored), nor the directory segments listed under
+  *API extractors* below.
 
 ### API extractors
 
 Lightweight source scanning, no build and no toolchain. A language is detected by its manifest (`dune-project` /
 `*.opam`, `package.json` / `tsconfig.json`, `Cargo.toml`, `go.mod`, `pyproject.toml` / `setup.py`) or the
 repository's primary language. `vendor/`, `node_modules/`, `_build/`, `_opam/`, `target/`, `dist/`, `build/`,
-test directories, `examples/` and generated files are skipped. An unknown language gets docs and README only.
+test directories, `examples/` and generated files are skipped, and so are virtual environments and caches (`.venv`,
+`venv`, `site-packages`, `__pycache__`, `.tox`, `.cache`, `.stack-work`, `dist-newstyle`, …), vendored dependencies
+(`third_party`, `third-party`, `thirdparty`, `3rdparty`, `deps`), tool directories (`.hg`, `.svn`, `.idea`, `.vscode`,
+`.claude`) and `fixtures`, at any depth (see `Api_item.skipped_dirs`; no blanket dot-directory rule, no user override).
+An unknown language gets docs and README only.
 
 | Language | Files | Items |
 |---|---|---|
