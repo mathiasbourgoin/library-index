@@ -46,12 +46,15 @@ val purge : Db.t -> repo_id:int -> int
 
 val purge_key : Db.t -> string -> int
 (** [purge_key db key] is {!purge} for the row whose key is [key] (EC-15 purge of a row
-    that became a campaign row). *)
+    that became a campaign row), and clears the aliases of that row if it is confidential.
+*)
 
 val purge_ineligible : Db.t -> int
 (** [purge_ineligible db] deletes the documents of every repository that may not have any:
     campaign rows (AM-17), whitehat rows and rows whose tier is not ["1"] and that are not
-    explicitly registered (FR-081, "Ownership kind"). *)
+    explicitly registered (FR-081, "Ownership kind"), with their [packages] and
+    [manifests] rows. The package aliases of a campaign or whitehat row are cleared too:
+    no package name (root or sub-package) may find a confidential row. *)
 
 val blobs : Db.t -> repo_id:int -> (string * string) list
 (** [blobs db ~repo_id] is the stored [(path, blob_sha)] of the repository's documents. *)

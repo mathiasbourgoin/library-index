@@ -75,6 +75,18 @@ let aliases ~paths ~manifests =
   |> List.map (fun a -> lower (String.trim a))
   |> List.filter valid |> List.sort_uniq compare
 
+let max_package_aliases = 200
+let rec take n = function x :: rest when n > 0 -> x :: take (n - 1) rest | _ -> []
+
+let add_package_names aliases names =
+  let extra =
+    List.map (fun a -> lower (String.trim a)) names
+    |> List.filter valid |> List.sort_uniq compare
+    |> List.filter (fun n -> not (List.mem n aliases))
+    |> take max_package_aliases
+  in
+  List.sort_uniq compare (aliases @ extra)
+
 (* ------------------------------------------------------------ summaries *)
 
 let summary_version = 1

@@ -9,6 +9,7 @@
   test_db
   test_manifests
   test_responses
+  test_aliases
   test_store
   test_redact
   test_mcp
@@ -37,6 +38,7 @@
   test_db
   test_manifests
   test_responses
+  test_aliases
   test_store
   test_redact
   test_mcp

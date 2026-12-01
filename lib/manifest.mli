@@ -10,6 +10,16 @@ val aliases : paths:string list -> manifests:(string * string) list -> string li
     (a [vN] suffix skipped) and the [(name …)] of [dune-project]. [manifests] are (root
     path, text) pairs. *)
 
+val max_package_aliases : int
+(** [200]: the most package names {!add_package_names} adds to one repository. *)
+
+val add_package_names : string list -> string list -> string list
+(** [add_package_names aliases names] adds to [aliases] the names of the packages that get
+    a [packages] row ({!Doc_select.plan}), so a sub-library is found under its own name:
+    those not already in [aliases], lowercased, valid (at most 214 ASCII printable
+    characters, no double quote), sorted and cut at {!max_package_aliases}. The result is
+    sorted and without duplicates. *)
+
 (** {1 Manifest summaries}
 
     What the [manifests] table stores for one manifest file: a JSON summary, never the

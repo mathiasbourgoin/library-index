@@ -210,11 +210,16 @@ let manifest_state outcomes =
   in
   (rows, keep)
 
-(* Manifests feed language detection, the TypeScript entry points and the aliases. *)
+(* Manifests feed language detection, the TypeScript entry points and the aliases (the
+   root ones, plus the names of the packages that get a [packages] row). *)
 let selection t paths manifests parsed =
-  ( Doc_select.plan ?language:t.language ~manifests ~parsed paths,
-    Manifest.aliases ~paths ~manifests,
-    Doc_select.api_paths ?language:t.language ~manifests paths )
+  let sel = Doc_select.plan ?language:t.language ~manifests ~parsed paths in
+  let aliases =
+    Manifest.add_package_names
+      (Manifest.aliases ~paths ~manifests)
+      (List.map (fun (p : Doc_select.package) -> p.name) sel.packages)
+  in
+  (sel, aliases, Doc_select.api_paths ?language:t.language ~manifests paths)
 
 (* Scanned files in path order while their total stays within the byte cap. *)
 let scan_within_bytes files =
@@ -505,7 +510,8 @@ let from_entries ~call ~cap ~full ~workers t entries =
     failures;
     complete = failures = [] && not capped;
     (* A manifest that could not be read must not drop its aliases. *)
-    aliases = (if manifest_failures = [] then Some aliases else None);
+    aliases =
+      (if manifest_failures = [] && package_failures = [] then Some aliases else None);
     manifest_rows;
     manifest_keep = (if manifest_failures = [] then manifest_keep else None);
     attribution = sel.attribution;

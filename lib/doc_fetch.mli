@@ -77,8 +77,9 @@ type result = {
           ({!manifest_note}). *)
   failures : (Commands.purpose * Proc.failure) list;
   aliases : string list option;
-      (** Package names of the root manifests ({!Manifest.aliases}) when the listing and
-          every manifest read succeeded; [None] keeps the stored ones. *)
+      (** Package names of the root manifests ({!Manifest.aliases}) and of the packages
+          that get a [packages] row ({!Manifest.add_package_names}, at most 200 more) when
+          the listing and every manifest read succeeded; [None] keeps the stored ones. *)
   scan : (scan_file list * string list) option;
       (** The files read for the scanned API items ({!Doc_select.api_paths}, whatever the
           documentation gating) and every selected API path (scanned files outside it are

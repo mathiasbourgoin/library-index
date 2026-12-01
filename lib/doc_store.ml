@@ -129,11 +129,28 @@ let purge_where db where params =
 
 let purge db ~repo_id = purge_where db "repo_id = ?" [ Db.int repo_id ]
 
-let purge_key db key =
-  purge_where db "repo_id IN (SELECT id FROM repos WHERE key = ?)"
-    [ Db.text (Key.normalize key) ]
+(* The package names of a confidential row (a campaign repository, a whitehat tool) are
+   package aliases of the row: they are dropped with its documents, so that no sub-package
+   name resolves to it or finds it. *)
+let clear_confidential_aliases db where params =
+  Db.run db
+    ("UPDATE repos SET aliases = NULL WHERE aliases IS NOT NULL AND NOT ("
+    ^ Eligibility.not_confidential ()
+    ^ ")" ^ where)
+    params
 
-let purge_ineligible db = purge_where db Eligibility.ineligible_repo_ids []
+let purge_key db key =
+  let n =
+    purge_where db "repo_id IN (SELECT id FROM repos WHERE key = ?)"
+      [ Db.text (Key.normalize key) ]
+  in
+  clear_confidential_aliases db " AND key = ?" [ Db.text (Key.normalize key) ];
+  n
+
+let purge_ineligible db =
+  let n = purge_where db Eligibility.ineligible_repo_ids [] in
+  clear_confidential_aliases db "" [];
+  n
 
 let blobs db ~repo_id =
   Db.query db

@@ -312,7 +312,7 @@ let no_leak_in_search_query_docs_get () =
     (fun q ->
       no_marker ("search " ^ q)
         (text_of (Ops.search ctx (`Assoc [ ("query", `String q) ]))))
-    [ "hiddenword"; "secretword"; "secretrepo"; "hidden_pkg"; "hidden" ];
+    [ "hiddenword"; "secretword"; "secretrepo"; "hidden" ];
   List.iter
     (fun detail ->
       no_marker "query-docs"
@@ -325,22 +325,22 @@ let no_leak_in_search_query_docs_get () =
                    ("detail", `String detail);
                  ]))))
     [ "brief"; "standard"; "full" ];
-  no_marker "get" (text_of (Repo_view.get ctx key));
   match Repo_view.get ctx key with
   | Ok g ->
+      (* The documents of the entry (the aliases column is cleared by the campaign write
+         path, tested below). *)
+      no_marker "get documents" (Yojson.Safe.to_string (member "documents" g));
       Alcotest.(check string)
         "get lists no document" "[]"
         (Yojson.Safe.to_string (member "documents" g))
   | Error _ -> ()
 
 let sub_package_alias_not_resolvable () =
-  let ctx, key = stale_campaign () in
-  let resolved name =
-    match Resolve.resolve ctx.db name with Ok r -> Some r.key | Error _ -> None
+  let ctx, key, _ =
+    P.ctx_with_local ~name:"secret-repo" ~files:hidden_files ~what:"secretrepo tooling" ()
   in
-  Alcotest.(check (option string))
-    "resolve-library-id hidden_pkg" None (resolved "hidden_pkg");
-  let candidates =
+  ignore (P.refresh ctx);
+  let candidates () =
     match
       Ops.resolve_library_id ctx
         (`Assoc [ ("libraryName", `String "hidden_pkg"); ("query", `String "hidden_pkg") ])
@@ -348,14 +348,18 @@ let sub_package_alias_not_resolvable () =
     | Ok j -> ( match member "candidates" j with `List l -> l | _ -> [])
     | Error _ -> []
   in
-  Alcotest.(check int) "no candidate" 0 (List.length candidates);
-  let surfaced q =
-    match Ops.search ctx (`Assoc [ ("query", `String q) ]) with
-    | Ok sc -> contains (Yojson.Safe.to_string sc) key
+  let surfaced () =
+    match Ops.search ctx (`Assoc [ ("query", `String "hidden_pkg") ]) with
+    | Ok sc -> contains (Yojson.Safe.to_string (member "hits" sc)) key
     | Error _ -> false
   in
-  Alcotest.(check bool)
-    "search hidden_pkg does not surface it" false (surfaced "hidden_pkg")
+  Alcotest.(check int) "before: the sub-package resolves" 1 (List.length (candidates ()));
+  Alcotest.(check bool) "before: search finds it" true (surfaced ());
+  (* The repository turns campaign through the one write path. *)
+  ok_or_fail (Campaign.mark_atomic ctx.db id key);
+  Alcotest.(check int) "resolve-library-id: no candidate" 0 (List.length (candidates ()));
+  Alcotest.(check bool) "search does not surface it" false (surfaced ());
+  Alcotest.(check (option string)) "aliases cleared" None (col ctx key "aliases")
 
 let () =
   run "campaign"
