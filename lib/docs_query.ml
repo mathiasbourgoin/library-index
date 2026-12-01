@@ -4,7 +4,12 @@ let max_limit = 20
 
 let counts db =
   let tbl = Hashtbl.create 256 in
-  Db.query db "SELECT repo_id, count(*) FROM documents GROUP BY repo_id" [] (fun r ->
+  Db.query db
+    ("SELECT d.repo_id, count(*) FROM documents d JOIN repos r ON r.id = d.repo_id WHERE "
+    ^ Eligibility.docs_eligible ~alias:"r" ()
+    ^ " GROUP BY d.repo_id")
+    []
+    (fun r ->
       match (Db.to_int_opt r.(0), Db.to_int_opt r.(1)) with
       | Some id, Some n -> Hashtbl.replace tbl id n
       | _ -> ())

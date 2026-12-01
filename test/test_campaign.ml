@@ -443,6 +443,17 @@ let read_side_ignores_confidential_aliases () =
   Db.run ctx.db "UPDATE repos SET campaign = 0 WHERE key = ?" [ Db.text key ];
   Alcotest.(check (pair bool bool)) "eligible again" (true, true) (finds_hidden ctx key)
 
+let campaign_row_has_no_count () =
+  let ctx, key, _ = refreshed_hidden () in
+  let id = P.repo_id ctx key in
+  Alcotest.(check bool)
+    "counted while eligible" true
+    (Hashtbl.mem (Docs_query.counts ctx.db) id);
+  Db.run ctx.db "UPDATE repos SET campaign = 1 WHERE key = ?" [ Db.text key ];
+  Alcotest.(check bool)
+    "no count once campaign" false
+    (Hashtbl.mem (Docs_query.counts ctx.db) id)
+
 let () =
   run "campaign"
     [
@@ -461,6 +472,8 @@ let () =
         [ Alcotest.test_case "case" `Quick repo_delete_cascades ] );
       ( "packages: no leak in search query-docs get",
         [ Alcotest.test_case "case" `Quick no_leak_in_search_query_docs_get ] );
+      ( "counts: campaign row reports no count",
+        [ Alcotest.test_case "case" `Quick campaign_row_has_no_count ] );
       ( "aliases: import-raw campaign clears them",
         [ Alcotest.test_case "case" `Quick import_raw_campaign_clears_aliases ] );
       ( "aliases: write after a concurrent mark",

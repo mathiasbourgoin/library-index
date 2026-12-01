@@ -15,7 +15,8 @@ val max_limit : int
 (** [20] excerpts. *)
 
 val counts : Db.t -> (int, int) Hashtbl.t
-(** [counts db] maps a repository id to its number of documents (absent = 0). *)
+(** [counts db] maps a repository id to its number of documents (absent = 0); only
+    documentation-eligible repositories are counted. *)
 
 val best_excerpt :
   Db.t ->
