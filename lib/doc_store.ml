@@ -118,13 +118,22 @@ let remove_except db ~repo_id keep =
       else n + delete_where db "repo_id = ? AND path = ?" [ Db.int repo_id; Db.text p ])
     0 (paths db ~repo_id)
 
-let purge db ~repo_id = delete_where db "repo_id = ?" [ Db.int repo_id ]
+(* A purge takes the documents and everything derived from the repository's manifests with
+   them: the [packages] and [manifests] rows follow the same condition. *)
+let purge_where db where params =
+  let n = delete_where db where params in
+  List.iter
+    (fun table -> Db.run db (Printf.sprintf "DELETE FROM %s WHERE %s" table where) params)
+    [ "packages"; "manifests" ];
+  n
+
+let purge db ~repo_id = purge_where db "repo_id = ?" [ Db.int repo_id ]
 
 let purge_key db key =
-  delete_where db "repo_id IN (SELECT id FROM repos WHERE key = ?)"
+  purge_where db "repo_id IN (SELECT id FROM repos WHERE key = ?)"
     [ Db.text (Key.normalize key) ]
 
-let purge_ineligible db = delete_where db Eligibility.ineligible_repo_ids []
+let purge_ineligible db = purge_where db Eligibility.ineligible_repo_ids []
 
 let blobs db ~repo_id =
   Db.query db

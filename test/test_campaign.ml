@@ -230,6 +230,48 @@ let render () =
     (contains md "| [secret](file://" || contains md "| [example-user/pub](");
   Alcotest.(check bool) "named in the workspaces line" true (contains md "secret")
 
+(* ------------------------------------------------------------ packages (li-store-packages) *)
+
+module P = Test_support.Package_fixture
+
+let package_rows (ctx : Ctx.t) key =
+  let n table =
+    P.count ctx
+      (Printf.sprintf "SELECT count(*) FROM %s WHERE repo_id = ?" table)
+      [ Db.int (P.repo_id ctx key) ]
+  in
+  (n "documents", n "packages", n "manifests")
+
+let turning_campaign_purges () =
+  let ctx, key, _ = P.ctx_with_local () in
+  ignore (P.refresh ctx);
+  let docs, packages, manifests = package_rows ctx key in
+  Alcotest.(check bool) "documents stored" true (docs > 0);
+  Alcotest.(check bool) "packages stored" true (packages > 0);
+  Alcotest.(check bool) "manifests stored" true (manifests > 0);
+  Alcotest.(check bool) "a fiche among them" true (P.fiche_paths ctx key <> []);
+  (* The row turns campaign: the next refresh purges everything derived from it. *)
+  Db.run ctx.db "UPDATE repos SET campaign = 1 WHERE key = ?" [ Db.text key ];
+  ignore (P.refresh ctx);
+  Alcotest.(check (triple int int int))
+    "documents, fiches, packages and manifests purged" (0, 0, 0) (package_rows ctx key)
+
+let repo_delete_cascades () =
+  let ctx, key, _ = P.ctx_with_local () in
+  ignore (P.refresh ctx);
+  let id = P.repo_id ctx key in
+  let left table =
+    P.count ctx
+      (Printf.sprintf "SELECT count(*) FROM %s WHERE repo_id = ?" table)
+      [ Db.int id ]
+  in
+  Alcotest.(check bool) "packages before" true (left "packages" > 0);
+  Alcotest.(check bool) "manifests before" true (left "manifests" > 0);
+  Db.run ctx.db "DELETE FROM repos WHERE key = ?" [ Db.text key ];
+  Alcotest.(check int) "packages cascade" 0 (left "packages");
+  Alcotest.(check int) "manifests cascade" 0 (left "manifests");
+  Alcotest.(check int) "documents cascade" 0 (left "documents")
+
 let () =
   run "campaign"
     [
@@ -242,4 +284,8 @@ let () =
       ("purge", [ Alcotest.test_case "EC-15 purge on the flag" `Quick purge ]);
       ("import-raw", [ Alcotest.test_case "flag from the cache" `Quick import_raw ]);
       ("render", [ Alcotest.test_case "views and gaps" `Quick render ]);
+      ( "packages: turning campaign purges",
+        [ Alcotest.test_case "case" `Quick turning_campaign_purges ] );
+      ( "packages: repo delete cascades",
+        [ Alcotest.test_case "case" `Quick repo_delete_cascades ] );
     ]

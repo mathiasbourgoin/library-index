@@ -41,7 +41,8 @@ val remove_except : Db.t -> repo_id:int -> string list -> int
     in [keep], with their chunks, and returns how many were deleted. *)
 
 val purge : Db.t -> repo_id:int -> int
-(** [purge db ~repo_id] deletes every document of the repository (EC-15). *)
+(** [purge db ~repo_id] deletes every document of the repository (EC-15), with its
+    [packages] and [manifests] rows (the count is the documents'). *)
 
 val purge_key : Db.t -> string -> int
 (** [purge_key db key] is {!purge} for the row whose key is [key] (EC-15 purge of a row
