@@ -37,7 +37,9 @@ let stored db ~repo_id path =
     [ Db.int repo_id; Db.text path ]
     (fun r -> (Option.value (Db.to_int_opt r.(0)) ~default:0, Db.to_string_opt r.(1)))
 
-let package_value = function Some p -> Db.text p | None -> Sqlite3.Data.NULL
+(* A package name is stored redacted in [documents.package] and in [packages.name] alike,
+   so the two always join. *)
+let package_value = function Some p -> Db.rtext p | None -> Sqlite3.Data.NULL
 
 let write db ?package ~repo_id ~now d =
   let text = prepare d.text in
@@ -211,8 +213,8 @@ let replace_packages db ~repo_id (packages : Doc_select.package list) =
   List.iter
     (fun (p : Doc_select.package) ->
       Db.run db
-        "INSERT INTO packages(repo_id, ecosystem, name, dir, synopsis) VALUES (?, ?, ?, \
-         ?, ?)"
+        "INSERT OR IGNORE INTO packages(repo_id, ecosystem, name, dir, synopsis) VALUES \
+         (?, ?, ?, ?, ?)"
         [
           Db.int repo_id;
           Db.text p.ecosystem;
@@ -231,7 +233,7 @@ let apply_packages db ~repo_id attribution =
   in
   List.iter
     (fun (path, current) ->
-      let wanted = List.assoc_opt path attribution in
+      let wanted = Option.map Redact.text (List.assoc_opt path attribution) in
       if wanted <> current then
         Db.run db "UPDATE documents SET package = ? WHERE repo_id = ? AND path = ?"
           [ package_value wanted; Db.int repo_id; Db.text path ])

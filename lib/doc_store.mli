@@ -84,7 +84,9 @@ val remove_manifests_except : Db.t -> repo_id:int -> string list -> int
 
 val replace_packages : Db.t -> repo_id:int -> Doc_select.package list -> unit
 (** [replace_packages db ~repo_id packages] replaces the repository's [packages] rows (the
-    metadata of the [package] response object); name and synopsis are redacted. *)
+    metadata of the [package] response object); name and synopsis are redacted, the name
+    exactly as [documents.package] is ({!write}), so they join. Two packages whose names
+    redact to the same value keep the first (no key violation). *)
 
 val apply_packages : Db.t -> repo_id:int -> (string * string) list -> unit
 (** [apply_packages db ~repo_id attribution] sets [documents.package] of every stored

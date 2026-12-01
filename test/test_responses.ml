@@ -301,6 +301,40 @@ let deterministic_order () =
   Alcotest.check strs "equal adjusted scores: kind, then path" expected (order docs);
   Alcotest.check strs "whatever the insertion order" expected (order (List.rev docs))
 
+(* A package name that redaction alters is altered the same way in documents.package and
+   in packages.name; two names that redact alike do not break the transaction. *)
+let redacted_names_join () =
+  let token n = "ghp" ^ "_" ^ String.make 36 n in
+  let n1 = "tool-" ^ token '1' and n2 = "tool-" ^ token '2' in
+  let ctx, key, repo_id =
+    seed
+      ~packages:[ pkg "ocaml" n1 "a"; pkg "ocaml" n2 "b" ]
+      [ ("a/README.md", Doc_select.Readme, Some n1, "# A\n\nneedle\n") ]
+  in
+  Alcotest.(check int)
+    "one row: the second redacts alike and is ignored" 1
+    (P.count ctx "SELECT count(*) FROM packages WHERE repo_id = ?" [ Db.int repo_id ]);
+  let d =
+    ok_or_fail
+      (Ops.query_docs ctx
+         (`Assoc [ ("libraryId", `String key); ("query", `String "needle") ]))
+  in
+  let e = List.hd (excerpts d) in
+  Alcotest.(check bool) "the package object is still served" true (has_key "package" e);
+  Alcotest.(check bool)
+    "name redacted" false
+    (Re.execp (Re.compile (Re.str (token '1'))) (Yojson.Safe.to_string e));
+  (* Re-applying the attribution changes nothing and does not raise. *)
+  Doc_store.apply_packages ctx.db ~repo_id [ ("a/README.md", n1) ];
+  Alcotest.(check bool)
+    "still joined" true
+    (has_key "package"
+       (List.hd
+          (excerpts
+             (ok_or_fail
+                (Ops.query_docs ctx
+                   (`Assoc [ ("libraryId", `String key); ("query", `String "needle") ]))))))
+
 let () =
   run "responses"
     [
@@ -309,6 +343,8 @@ let () =
         [ Alcotest.test_case "case" `Quick query_docs_and_get ] );
       ( "package: schemas optional property",
         [ Alcotest.test_case "case" `Quick schemas_optional_property ] );
+      ( "package: redacted name still joins",
+        [ Alcotest.test_case "case" `Quick redacted_names_join ] );
       ("package: two ecosystems", [ Alcotest.test_case "case" `Quick two_ecosystems ]);
       ( "ranking: package boost and fiche penalty",
         [ Alcotest.test_case "case" `Quick package_boost_and_fiche_penalty ] );
