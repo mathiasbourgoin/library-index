@@ -20,10 +20,16 @@
     the package aliases. Every manifest the [Ocaml_manifest] registry recognises is read
     too ({!manifest_plan}: at most [max_manifests] reads, locally and from the forge
     alike; a forge read is one call outside the fetch cap, made only when the repository
-    is due) and parsed; they give the package documents of {!Doc_select.select}. A
-    manifest read failure other than [`Not_found] makes the result incomplete and removes
-    no document ([keep = None]). A [`Not_found] answer (empty repository, missing file)
-    means "no such document" and is not a failure; it removes nothing. *)
+    is due) and summarised ({!Manifest.summarize}); they give the package documents of
+    {!Doc_select.select}. A local read always reads and stores the row with no blob id. On
+    the forge a manifest whose tree blob id equals the stored row's and whose stored
+    summary decodes ({!Manifest.of_summary}, version 1) is not fetched: its stored summary
+    is reused, counted toward the cap as a read, with a result identical to a fresh read.
+    The root manifests ({!Api_item.manifest_files}) are still fetched on every due run
+    (aliases and extractors need their text); only their summary is derived. A manifest
+    read failure other than [`Not_found] makes the result incomplete and removes no
+    document ([keep = None]). A [`Not_found] answer (empty repository, missing file) means
+    "no such document" and is not a failure; it removes nothing. *)
 
 type target = {
   repo_id : int;
@@ -37,6 +43,7 @@ type target = {
   docs_pushed_at : string option;  (** [pushed_at] at the last complete API fetch. *)
   stored_blobs : (string * string) list;  (** {!Doc_store.blobs}. *)
   stored_scan_blobs : (string * string) list;  (** {!Api_store.blobs}. *)
+  stored_manifests : Doc_store.manifest_row list;  (** {!Doc_store.manifests}. *)
   language : string option;  (** Primary language, for extractor detection. *)
 }
 
@@ -78,6 +85,12 @@ type result = {
           removed); [None] when the listing failed. A local read takes them all; an API
           fetch takes those whose blob id changed, after the documents and within the same
           fetch and byte caps. *)
+  manifest_rows : Doc_store.manifest_row list;
+      (** The manifests of the plan that gave a summary this run, fresh or reused: stored
+          in the repository's transaction ({!Doc_store.write_manifest}). *)
+  manifest_keep : string list option;
+      (** The paths of [manifest_rows] when no manifest read failed: stored rows outside
+          it are deleted. [None] (a read failed, or the listing did) deletes none. *)
 }
 
 val max_repo_bytes : int

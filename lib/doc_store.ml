@@ -140,3 +140,40 @@ let count db ~repo_id =
        [ Db.int repo_id ]
        (fun r -> Db.to_int_opt r.(0)))
   |> Option.value ~default:0
+
+(* ------------------------------------------------------------ manifests *)
+
+type manifest_row = { path : string; blob_sha : string option; summary : string }
+
+let manifests db ~repo_id =
+  Db.query db
+    "SELECT path, blob_sha, summary FROM manifests WHERE repo_id = ? ORDER BY path"
+    [ Db.int repo_id ]
+    (fun r ->
+      {
+        path = Option.value (Db.to_string_opt r.(0)) ~default:"";
+        blob_sha = Db.to_string_opt r.(1);
+        summary = Option.value (Db.to_string_opt r.(2)) ~default:"";
+      })
+
+let write_manifest db ~repo_id (m : manifest_row) =
+  Db.run db
+    "INSERT INTO manifests(repo_id, path, blob_sha, summary) VALUES (?, ?, ?, ?) ON \
+     CONFLICT(repo_id, path) DO UPDATE SET blob_sha = excluded.blob_sha, summary = \
+     excluded.summary"
+    [ Db.int repo_id; Db.text m.path; blob_value m.blob_sha; Db.text m.summary ]
+
+let remove_manifests_except db ~repo_id keep =
+  let stored =
+    Db.query db "SELECT path FROM manifests WHERE repo_id = ?"
+      [ Db.int repo_id ]
+      (fun r -> Option.value (Db.to_string_opt r.(0)) ~default:"")
+  in
+  List.fold_left
+    (fun n p ->
+      if List.mem p keep then n
+      else (
+        Db.run db "DELETE FROM manifests WHERE repo_id = ? AND path = ?"
+          [ Db.int repo_id; Db.text p ];
+        n + 1))
+    0 stored

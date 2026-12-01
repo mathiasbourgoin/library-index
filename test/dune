@@ -7,6 +7,7 @@
  (names
   test_migration
   test_db
+  test_manifests
   test_store
   test_redact
   test_mcp
@@ -33,6 +34,7 @@
  (modules
   test_migration
   test_db
+  test_manifests
   test_store
   test_redact
   test_mcp

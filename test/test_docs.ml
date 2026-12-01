@@ -1246,9 +1246,13 @@ let refresh_manifest_failure () =
   let fn = "example-user/broken" in
   let key = F.insert_repo ctx ~owner:"example-user" "broken" in
   let forge = Fake_forge.create () in
-  let tree extra =
+  (* The manifest changes blob id between the pushes: an unchanged one is not fetched
+     again (store: skip unchanged manifests) and could not fail. *)
+  let tree ?(suffix = "") extra =
     F.gh_tree
-      (List.map (fun p -> (p, "b" ^ p)) ([ "README.md"; "web/package.json" ] @ extra))
+      (List.map
+         (fun p -> (p, "b" ^ p ^ if p = "web/package.json" then suffix else ""))
+         ([ "README.md"; "web/package.json" ] @ extra))
   in
   Fake_forge.json forge (F.tree_path fn) (tree [ "web/README.md" ]);
   Fake_forge.ok forge (F.file_path fn "README.md") "# R\n\nr\n";
@@ -1258,7 +1262,7 @@ let refresh_manifest_failure () =
   Alcotest.check strs "first run clean" [] s.gaps;
   Alcotest.(check int) "two documents" 2 (doc_count ctx key);
   (* New push: the tree no longer lists web/README.md and the manifest read fails. *)
-  Fake_forge.json forge (F.tree_path fn) (tree []);
+  Fake_forge.json forge (F.tree_path fn) (tree ~suffix:"-2" []);
   Fake_forge.fail forge (F.file_path fn "web/package.json") `Network;
   Db.run ctx.db "UPDATE repos SET pushed_at = '2026-10-02T00:00:00Z' WHERE key = ?"
     [ Db.text key ];

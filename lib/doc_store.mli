@@ -57,3 +57,21 @@ val blobs : Db.t -> repo_id:int -> (string * string) list
 
 val count : Db.t -> repo_id:int -> int
 (** [count db ~repo_id] is the number of documents of the repository. *)
+
+(** {1 Manifest summaries}
+
+    One row per manifest of a repository ([manifests] table): the forge blob id it was
+    read at ([None] for a local read) and its JSON summary ({!Manifest.summarize}), never
+    the manifest text. Callers run these inside their own transaction. *)
+
+type manifest_row = { path : string; blob_sha : string option; summary : string }
+
+val manifests : Db.t -> repo_id:int -> manifest_row list
+(** [manifests db ~repo_id] is the stored rows of the repository, ordered by path. *)
+
+val write_manifest : Db.t -> repo_id:int -> manifest_row -> unit
+(** [write_manifest db ~repo_id m] inserts or replaces the row of [m.path]. *)
+
+val remove_manifests_except : Db.t -> repo_id:int -> string list -> int
+(** [remove_manifests_except db ~repo_id keep] deletes the repository's rows whose path is
+    not in [keep] and returns how many were deleted. *)

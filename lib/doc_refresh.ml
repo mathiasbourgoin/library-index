@@ -60,6 +60,7 @@ let targets db ?key () =
         docs_pushed_at = s 8;
         stored_blobs = Doc_store.blobs db ~repo_id;
         stored_scan_blobs = Api_store.blobs db ~repo_id;
+        stored_manifests = Doc_store.manifests db ~repo_id;
         language = s 9;
       })
 
@@ -99,6 +100,11 @@ let write_one db ~now c (r : Doc_fetch.result) =
           c.removed <-
             c.removed + Doc_store.remove_except db ~repo_id:r.target.repo_id keep
       | None -> ());
+      List.iter (Doc_store.write_manifest db ~repo_id:r.target.repo_id) r.manifest_rows;
+      Option.iter
+        (fun keep ->
+          ignore (Doc_store.remove_manifests_except db ~repo_id:r.target.repo_id keep))
+        r.manifest_keep;
       (match r.scan with
       | Some (files, keep) ->
           List.iter
