@@ -37,8 +37,18 @@ val manifest_files : string list
     [setup.cfg]. *)
 
 val skipped_dirs : string list
-(** Path segments never scanned: [vendor], [node_modules], [_build], [_opam], [target],
-    [dist], [build], [test], [tests], [__tests__], [testdata], [examples], [.git]. *)
+(** Directory segments (compared lowercased, at any depth) never scanned and never read as
+    manifests: [vendor], [node_modules], [_build], [_opam], [target], [dist], [build],
+    [test], [tests], [__tests__], [testdata], [examples], [.git]; virtual environments and
+    caches ([.venv], [venv], [virtualenv], [site-packages], [__pycache__], [.tox], [.nox],
+    [.eggs], [.mypy_cache], [.pytest_cache], [.ruff_cache], [.cache], [.direnv],
+    [.stack-work], [dist-newstyle], [.gradle], [.m2], [_esy], [.opam], [.pnpm-store],
+    [.parcel-cache], [.yarn], [.next], [.nuxt], [bower_components]); vendored dependencies
+    ([third_party], [third-party], [thirdparty], [3rdparty], [deps]); tool directories
+    ([.hg], [.svn], [.idea], [.vscode], [.claude]); and [fixtures]. There is no blanket
+    dot-directory rule ([.github] is kept), a bare [cache] is kept, and dune's
+    [(vendored_dirs)] is not read. Root document selection ([README], root [*.md],
+    [docs/**]) does not apply this filter. *)
 
 val skipped : string -> bool
 (** [skipped p] is [true] when [p] has a {!skipped_dirs} segment or names a generated file

@@ -78,6 +78,13 @@ val max_repo_bytes : int
 val max_api_fetches : int
 (** [60] file fetches per repository and run. *)
 
+val drop_venvs : string list -> string list
+(** [drop_venvs paths] removes every path under a non-root directory [d] that holds a
+    [pyvenv.cfg] (prefix [d ^ "/"], so [py3/] does not match [py3x/]). It is applied once
+    to the path list of a local checkout and of a forge tree before any selection, so the
+    documents, the manifests and the API extractors never see a committed virtual
+    environment. A root-level [pyvenv.cfg] is ignored. *)
+
 val api_due : full:bool -> target -> bool
 (** [api_due ~full t] is the README rule applied to documents (FR-084): [full], no
     complete API fetch yet, or a [pushed_at] that differs from [docs_pushed_at]. *)

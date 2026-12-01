@@ -87,6 +87,22 @@ let read_regular dir path =
   | exception Unix.Unix_error _ -> None
 
 let split_nul s = List.filter (fun p -> p <> "") (String.split_on_char '\000' s)
+
+(* A committed virtual environment, whatever its name, is marked by a tracked non-root
+   pyvenv.cfg: every path under its directory disappears for all consumers. *)
+let drop_venvs paths =
+  let marker p =
+    if Filename.basename p = "pyvenv.cfg" && String.contains p '/' then
+      Some (Filename.dirname p ^ "/")
+    else None
+  in
+  match List.filter_map marker paths with
+  | [] -> paths
+  | dirs ->
+      List.filter
+        (fun p -> not (List.exists (fun d -> String.starts_with ~prefix:d p) dirs))
+        paths
+
 let root_manifests paths = List.filter (fun p -> List.mem p paths) Api_item.manifest_files
 
 (* Manifests feed language detection, the TypeScript entry points and the aliases. *)
@@ -111,7 +127,7 @@ let from_local ~call t dir =
   | Error f ->
       { (empty t From_local) with complete = false; failures = [ (Local_git, f) ] }
   | Ok out ->
-      let paths = split_nul out in
+      let paths = drop_venvs (split_nul out) in
       let manifests =
         List.filter_map
           (fun p -> Option.map (fun text -> (p, text)) (read_regular dir p))
@@ -266,7 +282,14 @@ let docs_of ~selected fetched =
     fetched
 
 let from_entries ~call ~full ~workers t entries =
-  let paths = List.map fst entries in
+  let paths = drop_venvs (List.map fst entries) in
+  let entries =
+    if List.compare_lengths paths entries = 0 then entries
+    else
+      let kept = Hashtbl.create 1024 in
+      List.iter (fun p -> Hashtbl.replace kept p ()) paths;
+      List.filter (fun (p, _) -> Hashtbl.mem kept p) entries
+  in
   let manifests, manifest_failures = fetch_manifests ~call ~workers t paths in
   let selected, aliases, api_paths = selection t paths manifests in
   let jobs, over =

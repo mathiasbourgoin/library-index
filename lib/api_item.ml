@@ -48,6 +48,42 @@ let skipped_dirs =
     "testdata";
     "examples";
     ".git";
+    ".venv";
+    "venv";
+    "virtualenv";
+    "site-packages";
+    "__pycache__";
+    ".tox";
+    ".nox";
+    ".eggs";
+    ".mypy_cache";
+    ".pytest_cache";
+    ".ruff_cache";
+    "bower_components";
+    ".next";
+    ".nuxt";
+    ".yarn";
+    ".pnpm-store";
+    ".parcel-cache";
+    "_esy";
+    ".opam";
+    ".stack-work";
+    "dist-newstyle";
+    ".gradle";
+    ".m2";
+    "third_party";
+    "third-party";
+    "thirdparty";
+    "3rdparty";
+    "deps";
+    ".hg";
+    ".svn";
+    ".direnv";
+    ".cache";
+    ".idea";
+    ".vscode";
+    ".claude";
+    "fixtures";
   ]
 
 let lower = String.lowercase_ascii
