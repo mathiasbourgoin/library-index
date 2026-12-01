@@ -85,6 +85,36 @@ val drop_venvs : string list -> string list
     documents, the manifests and the API extractors never see a committed virtual
     environment. A root-level [pyvenv.cfg] is ignored. *)
 
+val default_max_manifests : int
+(** [600]. *)
+
+val resolve_max_manifests : ?explicit:int -> env:string option -> unit -> int
+(** [resolve_max_manifests ?explicit ~env ()] is [explicit] when given, else [env] (the
+    value of [LIBRARY_INDEX_MAX_MANIFESTS]) parsed as a trimmed integer and accepted when
+    [1 <= n <= 100000], else {!default_max_manifests}. *)
+
+val max_manifests : ?explicit:int -> unit -> int
+(** {!resolve_max_manifests} with the environment variable [LIBRARY_INDEX_MAX_MANIFESTS].
+*)
+
+type manifest_plan = {
+  reads : string list;  (** The manifests to read, in read order, at most the cap. *)
+  unread : int;  (** Candidates left unread by the cap. *)
+}
+
+val manifest_plan : max_manifests:int -> string list -> manifest_plan
+(** [manifest_plan ~max_manifests paths] orders the manifest candidates of an (already
+    {!drop_venvs}-filtered) path list and applies the cap. A candidate is a path the
+    [Ocaml_manifest] registry recognises, outside {!Api_item.skipped} directories (so
+    never under [test] or [examples]); a [dune] file is a candidate only under a directory
+    (or itself) holding a [dune-project] of [paths], read or not. Four tiers, each ordered
+    by (depth, path): [dune-project]; [dune]; [package.json], [Cargo.toml],
+    [pyproject.toml], [go.mod]; [*.opam]. Local and remote refreshes use the same plan. *)
+
+val manifest_note : key:string -> max_manifests:int -> manifest_plan -> string option
+(** [manifest_note ~key ~max_manifests plan] is ["<key>: N manifests not read (cap M)"]
+    when the cap left candidates unread. Not a failure. *)
+
 val api_due : full:bool -> target -> bool
 (** [api_due ~full t] is the README rule applied to documents (FR-084): [full], no
     complete API fetch yet, or a [pushed_at] that differs from [docs_pushed_at]. *)

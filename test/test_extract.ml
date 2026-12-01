@@ -756,11 +756,11 @@ let exclusions_segments () =
     ];
   Alcotest.(check bool)
     "the file name itself is not a segment" false (Api_item.skipped "lib/deps");
-  Alcotest.check strs "not a candidate"
-    [ "lib/foo/dune"; "py3x/pyproject.toml"; "env/pyproject.toml" ]
-    (List.filter
-       (fun p -> not (Api_item.skipped p))
+  Alcotest.check strs "only these are read"
+    [ "dune-project"; "lib/foo/dune"; "env/pyproject.toml"; "py3x/pyproject.toml" ]
+    (Doc_fetch.manifest_plan ~max_manifests:100
        [
+         "dune-project";
          "x/.venv/lib/pyproject.toml";
          "third_party/foo/dune";
          "node_modules/a/package.json";
@@ -768,9 +768,13 @@ let exclusions_segments () =
          "py3x/pyproject.toml";
          "env/pyproject.toml";
        ])
+      .reads
 
 let exclusions_pyvenv () =
   let kept = Doc_fetch.drop_venvs venv_paths in
+  Alcotest.check strs "read order after the filter"
+    [ "dune-project"; "lib/foo/dune"; "env/pyproject.toml"; "py3x/pyproject.toml" ]
+    (Doc_fetch.manifest_plan ~max_manifests:100 ("dune-project" :: kept)).reads;
   Alcotest.(check bool)
     "py3/lib dropped" false
     (List.mem "py3/lib/site/pkg/pyproject.toml" kept);

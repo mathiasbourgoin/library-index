@@ -37,6 +37,66 @@ type result = {
 
 let max_repo_bytes = 4 * 1024 * 1024
 let max_api_fetches = 60
+let default_max_manifests = 600
+let env_max_manifests = "LIBRARY_INDEX_MAX_MANIFESTS"
+
+let resolve_max_manifests ?explicit ~env () =
+  match explicit with
+  | Some n -> n
+  | None -> (
+      match Option.bind env (fun v -> int_of_string_opt (String.trim v)) with
+      | Some n when n >= 1 && n <= 100_000 -> n
+      | _ -> default_max_manifests)
+
+let max_manifests ?explicit () =
+  resolve_max_manifests ?explicit ~env:(Sys.getenv_opt env_max_manifests) ()
+
+type manifest_plan = { reads : string list; unread : int }
+
+let dir_of p =
+  match String.rindex_opt p '/' with Some i -> String.sub p 0 i | None -> "."
+
+let depth p = List.length (String.split_on_char '/' p) - 1
+
+(* 1 dune-project, 2 dune, 3 package.json/Cargo.toml/pyproject.toml/go.mod, 4 *.opam. *)
+let tier p =
+  match Filename.basename p with
+  | "dune-project" -> 1
+  | "dune" -> 2
+  | b when Filename.check_suffix b ".opam" -> 4
+  | _ -> 3
+
+let manifest_plan ~max_manifests paths =
+  let paths = List.sort_uniq compare paths in
+  let project_dirs = Hashtbl.create 16 in
+  List.iter
+    (fun p ->
+      if Filename.basename p = "dune-project" then
+        Hashtbl.replace project_dirs (dir_of p) ())
+    paths;
+  let rec under_project d =
+    Hashtbl.mem project_dirs d || (d <> "." && under_project (dir_of d))
+  in
+  let candidate p =
+    Ocaml_manifest.is_manifest p
+    && (not (Api_item.skipped p))
+    && (tier p <> 2 || under_project (dir_of p))
+  in
+  let ordered =
+    List.filter candidate paths
+    |> List.map (fun p -> ((tier p, depth p, p), p))
+    |> List.sort compare |> List.map snd
+  in
+  let n = List.length ordered in
+  let rec take k = function x :: r when k > 0 -> x :: take (k - 1) r | _ -> [] in
+  let reads = take max_manifests ordered in
+  { reads; unread = n - List.length reads }
+
+let manifest_note ~key ~max_manifests plan =
+  if plan.unread > 0 then
+    Some
+      (Printf.sprintf "%s: %d manifests not read (cap %d)" key plan.unread max_manifests)
+  else None
 
 let api_due ~full t =
   full

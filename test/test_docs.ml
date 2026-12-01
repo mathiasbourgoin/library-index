@@ -513,6 +513,134 @@ let api_docs () =
     (F.docs ctx key);
   F.docs_integrity ctx
 
+(* ------------------------------------------------------------ manifests (US-2) *)
+
+let manifests_paths_tiers =
+  [
+    "dune-project";
+    "a.opam";
+    "b/x.opam";
+    "c/d/y.opam";
+    "dune";
+    "src/dune";
+    "src/deep/dune";
+    "lib/a/dune";
+    "lib/b/dune";
+    "bin/dune";
+    "z/dune";
+    "m/n/o/dune";
+    "p/q/dune";
+    "r/dune";
+    "README.md";
+  ]
+
+let manifests_tier_order () =
+  Alcotest.(check bool)
+    "registry smoke" true
+    (Ocaml_manifest.is_manifest "x/dune-project");
+  let plan = Doc_fetch.manifest_plan ~max_manifests:8 manifests_paths_tiers in
+  Alcotest.check strs "dune-project first, then dune by (depth, path); no opam"
+    [
+      "dune-project";
+      "dune";
+      "bin/dune";
+      "r/dune";
+      "src/dune";
+      "z/dune";
+      "lib/a/dune";
+      "lib/b/dune";
+    ]
+    plan.reads;
+  Alcotest.(check int) "unread" 6 plan.unread;
+  Alcotest.(check (option string))
+    "note" (Some "k: 6 manifests not read (cap 8)")
+    (Doc_fetch.manifest_note ~key:"k" ~max_manifests:8 plan);
+  let plan = Doc_fetch.manifest_plan ~max_manifests:100 manifests_paths_tiers in
+  Alcotest.check strs "all tiers, opam last"
+    [
+      "dune-project";
+      "dune";
+      "bin/dune";
+      "r/dune";
+      "src/dune";
+      "z/dune";
+      "lib/a/dune";
+      "lib/b/dune";
+      "p/q/dune";
+      "src/deep/dune";
+      "m/n/o/dune";
+      "a.opam";
+      "b/x.opam";
+      "c/d/y.opam";
+    ]
+    plan.reads;
+  Alcotest.(check (option string))
+    "cap above the candidates: no note" None
+    (Doc_fetch.manifest_note ~key:"k" ~max_manifests:100 plan);
+  let plan =
+    Doc_fetch.manifest_plan ~max_manifests:100
+      [
+        "dune-project";
+        "web/package.json";
+        "Cargo.toml";
+        "go.mod";
+        "py/pyproject.toml";
+        "x.opam";
+        "dune";
+      ]
+  in
+  Alcotest.check strs "tier 3 after dune, by (depth, path)"
+    [
+      "dune-project";
+      "dune";
+      "Cargo.toml";
+      "go.mod";
+      "py/pyproject.toml";
+      "web/package.json";
+      "x.opam";
+    ]
+    plan.reads
+
+let manifests_dune_only_under_project () =
+  let plan =
+    Doc_fetch.manifest_plan ~max_manifests:100
+      [
+        "app/dune-project";
+        "app/dune";
+        "app/lib/dune";
+        "app/test/dune";
+        "app/examples/dune";
+        "other/dune";
+        "dune";
+        "tools/gen/dune";
+        "app/lib/a.opam";
+      ]
+  in
+  Alcotest.check strs "only under a directory holding a dune-project, not test/examples"
+    [ "app/dune-project"; "app/dune"; "app/lib/dune"; "app/lib/a.opam" ]
+    plan.reads;
+  (* A dune-project that is not read (cap) still qualifies its dune files. *)
+  let plan =
+    Doc_fetch.manifest_plan ~max_manifests:1 [ "app/dune-project"; "app/dune" ]
+  in
+  Alcotest.(check int) "1 candidate unread" 1 plan.unread
+
+let manifests_max_argument_and_env () =
+  let r ?explicit env = Doc_fetch.resolve_max_manifests ?explicit ~env () in
+  Alcotest.(check int) "abc" 600 (r (Some "abc"));
+  Alcotest.(check int) "0" 600 (r (Some "0"));
+  Alcotest.(check int) "100001" 600 (r (Some "100001"));
+  Alcotest.(check int) "padded 5" 5 (r (Some " 5 "));
+  Alcotest.(check int) "100000" 100000 (r (Some "100000"));
+  Alcotest.(check int) "unset" 600 (r None);
+  Alcotest.(check int) "argument wins" 7 (r ~explicit:7 (Some "5"));
+  Unix.putenv "LIBRARY_INDEX_MAX_MANIFESTS" "abc";
+  Alcotest.(check int) "environment read" 600 (Doc_fetch.max_manifests ());
+  Unix.putenv "LIBRARY_INDEX_MAX_MANIFESTS" " 5 ";
+  Alcotest.(check int) "environment read, valid" 5 (Doc_fetch.max_manifests ());
+  Alcotest.(check int) "explicit wins over env" 9 (Doc_fetch.max_manifests ~explicit:9 ());
+  Unix.putenv "LIBRARY_INDEX_MAX_MANIFESTS" ""
+
 let () =
   run "docs"
     [
@@ -526,4 +654,10 @@ let () =
       ("mli-fallback", [ Alcotest.test_case "AC-22" `Quick mli_fallback ]);
       ("gating", [ Alcotest.test_case "AC-23" `Quick gating ]);
       ("api-docs", [ Alcotest.test_case "AC-26" `Quick api_docs ]);
+      ( "manifests: tier order and cap note",
+        [ Alcotest.test_case "tiers" `Quick manifests_tier_order ] );
+      ( "manifests: dune only under dune-project",
+        [ Alcotest.test_case "dune" `Quick manifests_dune_only_under_project ] );
+      ( "manifests: max_manifests argument and env parsing",
+        [ Alcotest.test_case "max" `Quick manifests_max_argument_and_env ] );
     ]
