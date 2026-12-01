@@ -193,3 +193,12 @@ let file_calls forge =
     (List.filter
        (fun a -> Re.execp (Re.compile (Re.str "/contents/")) (Fake_forge.key_of a))
        (Fake_forge.calls forge))
+
+let file_calls_matching forge sub =
+  List.length
+    (List.filter
+       (fun a ->
+         let k = Fake_forge.key_of a in
+         Re.execp (Re.compile (Re.str "/contents/")) k
+         && Re.execp (Re.compile (Re.str sub)) k)
+       (Fake_forge.calls forge))

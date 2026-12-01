@@ -17,8 +17,13 @@
     and run (shared). Hitting a cap makes the result [capped] (and so not [complete]). The
     root manifests ({!Api_item.manifest_files}) are read on every local refresh and on
     every due API fetch (outside the fetch cap): they choose the API extractors and give
-    the package aliases. A [`Not_found] answer (empty repository, missing file) means "no
-    such document" and is not a failure; it removes nothing. *)
+    the package aliases. Every manifest the [Ocaml_manifest] registry recognises is read
+    too ({!manifest_plan}: at most [max_manifests] reads, locally and from the forge
+    alike; a forge read is one call outside the fetch cap, made only when the repository
+    is due) and parsed; they give the package documents of {!Doc_select.select}. A
+    manifest read failure other than [`Not_found] makes the result incomplete and removes
+    no document ([keep = None]). A [`Not_found] answer (empty repository, missing file)
+    means "no such document" and is not a failure; it removes nothing. *)
 
 type target = {
   repo_id : int;
@@ -60,6 +65,9 @@ type result = {
           removed. [None] when nothing may be removed. *)
   complete : bool;  (** Listing and every due fetch succeeded, no cap was hit. *)
   capped : bool;
+  notes : string list;
+      (** Per-repository remarks that are not failures: the manifest cap note
+          ({!manifest_note}). *)
   failures : (Commands.purpose * Proc.failure) list;
   aliases : string list option;
       (** Package names of the root manifests ({!Manifest.aliases}) when the listing and
@@ -119,6 +127,7 @@ val api_due : full:bool -> target -> bool
 (** [api_due ~full t] is the README rule applied to documents (FR-084): [full], no
     complete API fetch yet, or a [pushed_at] that differs from [docs_pushed_at]. *)
 
-val run : call:Fetch.call -> full:bool -> workers:int -> target -> result
-(** [run ~call ~full ~workers t] lists and reads [t]'s documents. API file fetches run on
-    at most [workers] threads. Never raises. *)
+val run :
+  ?max_manifests:int -> call:Fetch.call -> full:bool -> workers:int -> target -> result
+(** [run ?max_manifests ~call ~full ~workers t] lists and reads [t]'s documents. API file
+    fetches run on at most [workers] threads. Never raises. *)

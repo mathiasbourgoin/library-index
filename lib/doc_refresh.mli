@@ -22,6 +22,10 @@ type summary = {
   removed : int;  (** Documents deleted (no longer selected, or ineligible row). *)
   scanned : int;  (** API files (re-)extracted into [scan] items ({!Api_store}). *)
   gaps : string list;  (** Classified failure lines. *)
+  notes : string list;
+      (** Remarks that are not failures, also written to stderr:
+          ["<key>: N manifests not read (cap M)"] when {!Doc_fetch.manifest_plan}'s cap
+          left manifests unread. The run is complete all the same. *)
 }
 
 val summary_json : summary -> Yojson.Safe.t

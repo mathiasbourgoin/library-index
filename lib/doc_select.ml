@@ -40,7 +40,95 @@ let api_paths ?language ?manifests paths =
   let paths = List.sort_uniq compare (List.filter valid paths) in
   take max_files (Extract.select (api_context ?language ?manifests paths))
 
-let select ?language ?manifests paths =
+(* ------------------------------------------------------------ package documents *)
+
+let dir_of p =
+  match String.rindex_opt p '/' with Some i -> String.sub p 0 i | None -> "."
+
+(* Ecosystems whose package directory is an anchor: opam and dune packages are not (the
+   targets of dune files are). *)
+let anchor_ecosystems = [ "js"; "rust"; "python"; "go" ]
+
+(* The directories that make a package: non-internal targets, and the package directories
+   of package.json, Cargo.toml, pyproject.toml and go.mod. Never ".", never a directory
+   under an excluded segment. The manifests are merged once, in read order; the merge
+   serves the targets (deduplicated), the packages are read per manifest because the
+   merge forgets which ecosystem a package comes from. *)
+let anchors (parsed : Manifest_core.t list) =
+  let merged = Manifest_core.merge parsed in
+  let target_dirs =
+    List.filter_map
+      (fun (t : Manifest_core.target) -> if t.internal then None else Some t.dir)
+      merged.targets
+  in
+  let package_dirs =
+    List.concat_map
+      (fun (m : Manifest_core.t) ->
+        if List.mem m.ecosystem anchor_ecosystems then
+          List.filter_map (fun (p : Manifest_core.package) -> p.dir) m.packages
+        else [])
+      parsed
+  in
+  List.sort_uniq compare (target_dirs @ package_dirs)
+  |> List.filter (fun d -> d <> "." && valid d && not (Api_item.skipped (d ^ "/x")))
+
+(* Package documents never come from these directories (specs and formal proofs). *)
+let package_excluded_segments = [ "specs"; "formal" ]
+
+let package_excluded dir =
+  List.exists
+    (fun s -> List.mem (lower s) package_excluded_segments)
+    (String.split_on_char '/' dir)
+
+(* The README of each directory: the best-ranked name, ties by path. *)
+let readmes_by_dir paths =
+  let best = Hashtbl.create 64 in
+  List.iter
+    (fun p ->
+      match List.find_index (fun n -> n = lower (Filename.basename p)) readme_names with
+      | None -> ()
+      | Some r -> (
+          let d = dir_of p in
+          match Hashtbl.find_opt best d with
+          | Some (r', p') when (r', p') <= (r, p) -> ()
+          | _ -> Hashtbl.replace best d (r, p)))
+    paths;
+  fun d -> Option.map snd (Hashtbl.find_opt best d)
+
+(* The package READMEs (the nearest one walking up from each anchor, root excluded), then
+   the direct [*.md] children of their [docs/] directories, each sorted by path. *)
+let package_documents paths parsed =
+  match anchors parsed with
+  | [] -> ([], [])
+  | anchors ->
+      let readme_of = readmes_by_dir paths in
+      let rec nearest d =
+        if d = "." then None
+        else match readme_of d with Some r -> Some r | None -> nearest (dir_of d)
+      in
+      let readmes =
+        List.filter_map nearest anchors
+        |> List.sort_uniq compare
+        |> List.filter (fun r -> not (package_excluded (dir_of r)))
+      in
+      let docs_dirs = List.map (fun r -> dir_of r ^ "/docs") readmes in
+      let docs =
+        List.filter (fun p -> List.mem (dir_of p) docs_dirs && is_md p) paths
+        |> List.sort_uniq compare
+      in
+      (readmes, docs)
+
+let dedup entries =
+  let seen = Hashtbl.create 64 in
+  List.filter
+    (fun (p, _) ->
+      if Hashtbl.mem seen p then false
+      else (
+        Hashtbl.replace seen p ();
+        true))
+    entries
+
+let select ?language ?manifests ?(parsed = []) paths =
   let paths = List.sort_uniq compare (List.filter valid paths) in
   let readme = readme paths in
   let docs =
@@ -54,7 +142,14 @@ let select ?language ?manifests paths =
         (fun p -> (p, Api))
         (Extract.select (api_context ?language ?manifests paths))
   in
-  take max_files ((match readme with Some p -> [ (p, Readme) ] | None -> []) @ rest)
+  (* The Api fallback above is decided by the root documents alone. *)
+  let readmes, pkg_docs = package_documents paths parsed in
+  take max_files
+    (dedup
+       ((match readme with Some p -> [ (p, Readme) ] | None -> [])
+       @ rest
+       @ List.map (fun p -> (p, Readme)) readmes
+       @ List.map (fun p -> (p, Doc)) pkg_docs))
 
 type format = Markdown | Mli | Plain
 
@@ -62,7 +157,7 @@ let format path =
   let l = lower path in
   if Filename.check_suffix l ".md" || Filename.check_suffix l ".markdown" then Markdown
   else if Filename.check_suffix l ".mli" then Mli
-  else if is_root path && l = "readme" then Markdown
+  else if Filename.basename l = "readme" then Markdown
   else Plain
 
 let module_name path =
