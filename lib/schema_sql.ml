@@ -1,4 +1,4 @@
-let version = 4
+let version = 5
 
 let fts_columns =
   [
@@ -175,7 +175,31 @@ let documents =
   sha256 TEXT NOT NULL,
   blob_sha TEXT,
   text TEXT NOT NULL,
+  package TEXT,
   UNIQUE(repo_id, path)
+)|}
+
+(* Version 5: the package a document belongs to is its name only (NULL for a repository
+   document); the ecosystem comes from [packages]. [packages] holds the metadata of the
+   [package] response object; [manifests] holds one summary per manifest (JSON, never the
+   manifest text) and the forge blob id it was read at. Both follow their repository. *)
+let packages =
+  {|CREATE TABLE packages (
+  repo_id INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+  ecosystem TEXT NOT NULL,
+  name TEXT NOT NULL,
+  dir TEXT,
+  synopsis TEXT,
+  PRIMARY KEY (repo_id, ecosystem, name)
+)|}
+
+let manifests =
+  {|CREATE TABLE manifests (
+  repo_id INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  blob_sha TEXT,
+  summary TEXT,
+  PRIMARY KEY (repo_id, path)
 )|}
 
 let doc_chunks =
@@ -263,6 +287,8 @@ let statements =
     analysis;
     documents;
     "CREATE INDEX documents_repo ON documents(repo_id)";
+    packages;
+    manifests;
     doc_chunks;
     "CREATE INDEX doc_chunks_doc ON doc_chunks(doc_id, ord)";
     "CREATE VIRTUAL TABLE doc_chunks_fts USING fts5(title, text, content='doc_chunks', \

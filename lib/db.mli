@@ -10,7 +10,7 @@ exception Db_error of string
 type t = Sqlite3.db
 
 val schema_version : int
-(** Current schema version, stored as [meta.schema_version] (A1: no migrations). *)
+(** Current schema version (5), stored as [meta.schema_version]. *)
 
 val create : string -> t
 (** [create path] opens (creating if needed) the file and configures it (WAL,
@@ -19,11 +19,13 @@ val create : string -> t
 
 val open_existing : string -> (t, string) result
 (** [open_existing path] opens an initialised DB, or an error telling the user to run
-    [library-index init] when the file or schema is missing. A schema-3 file is migrated
-    in place under [BEGIN IMMEDIATE], the version read again inside the transaction, so
-    concurrent first opens all succeed or report a retryable "busy, retry" error (INV-M,
-    FR-130). No error advises [init --force] while the file holds unexported curated data
-    ([meta.export_dirty = 1]). *)
+    [library-index init] when the file or schema is missing. A schema-3 or schema-4 file
+    is migrated in place to 5 in one [BEGIN IMMEDIATE] transaction (3 to 4 when needed,
+    then 4 to 5), the version read again inside the transaction, so concurrent first opens
+    all succeed or report a retryable "busy, retry" error (INV-M, FR-130); a failure rolls
+    the whole chain back and writes no FTS table. A newer file gets the foreign-version
+    message (no downgrade). No error advises [init --force] while the file holds
+    unexported curated data ([meta.export_dirty = 1]). *)
 
 val busy_message : string
 (** The payload of {!Db_error} for a busy or locked database. *)
