@@ -158,6 +158,23 @@ let read_regular dir path =
   | _ -> None
   | exception Unix.Unix_error _ -> None
 
+(* A manifest read: absent or not a regular file (a symbolic link, a directory, a file
+   deleted since the listing) is [`Gone]; a regular file that cannot be read (permission,
+   I/O) is a failure, like a failed forge read: its stored row stays. *)
+let read_manifest dir path =
+  let p = Filename.concat dir path in
+  match Unix.lstat p with
+  | { Unix.st_kind = Unix.S_REG; st_size; _ } -> (
+      try
+        let ic = open_in_bin p in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr ic)
+          (fun () -> Ok (really_input_string ic (min st_size (Doc_store.file_cap + 64))))
+      with Sys_error _ | End_of_file -> Error `Failed)
+  | _ -> Error `Gone
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error `Gone
+  | exception Unix.Unix_error _ -> Error `Failed
+
 let split_nul s = List.filter (fun p -> p <> "") (String.split_on_char '\000' s)
 
 (* A committed virtual environment, whatever its name, is marked by a tracked non-root
@@ -239,20 +256,22 @@ let from_local ~call ~cap t dir =
   | Ok out ->
       let paths = drop_venvs (split_nul out) in
       let plan = manifest_plan ~max_manifests:cap paths in
-      (* A manifest that is unreadable, a symbolic link or unparseable is ignored; it
-         still counts toward the cap. A local read always reads: no blob id is stored. *)
+      (* A manifest that is absent, a symbolic link or unparseable is ignored (its stored
+         row goes); an unreadable regular file keeps its row and deletes none. Each counts
+         toward the cap. A local read always reads: no blob id is stored. *)
       let outcomes =
         List.map
           (fun p ->
-            match read_regular dir p with
-            | Some text ->
+            match read_manifest dir p with
+            | Ok text ->
                 Row
                   {
                     Doc_store.path = p;
                     blob_sha = None;
                     summary = Manifest.summarize ~path:p text;
                   }
-            | None -> Gone)
+            | Error `Gone -> Gone
+            | Error `Failed -> Failed `Other)
           plan.reads
       in
       let parsed = parsed_of_outcomes outcomes in

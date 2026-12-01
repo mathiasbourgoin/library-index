@@ -159,6 +159,44 @@ let local_always_reads () =
     "read again: new name" true
     (Re.execp (Re.compile (Re.str "web-two")) second.summary)
 
+(* Locally too, a manifest that exists but cannot be read keeps its row (and no row is
+   deleted); a manifest that is gone loses it. *)
+let local_failure_keeps_row () =
+  let ctx = empty_ctx () in
+  let dir = temp_dir () in
+  F.git_checkout dir
+    [
+      ("README.md", "# Root\n\nr\n");
+      ("a/package.json", pkg "alpha");
+      ("b/package.json", pkg "beta");
+    ];
+  let key = F.insert_repo ctx ~host:"local" ~owner:"" ~local_dir:dir "checkout" in
+  let env = F.mixed_env (Fake_forge.create ()) in
+  ignore (F.ingest ctx env);
+  let a = Option.get (row ctx key "a/package.json") in
+  Alcotest.(check int) "two rows" 2 (List.length (rows ctx key));
+  Unix.chmod (Filename.concat dir "a/package.json") 0o000;
+  Fun.protect
+    ~finally:(fun () -> Unix.chmod (Filename.concat dir "a/package.json") 0o644)
+    (fun () ->
+      (* An unreadable file (skipped when the test runs as root, which reads anything). *)
+      if Unix.geteuid () <> 0 then (
+        Sys.remove (Filename.concat dir "b/package.json");
+        F.git_add dir;
+        ignore (F.ingest ctx env);
+        Alcotest.(check bool)
+          "unreadable manifest keeps its row" true
+          (row ctx key "a/package.json" = Some a);
+        Alcotest.(check bool)
+          "no deletion in a run with a read failure" true
+          (row ctx key "b/package.json" <> None)));
+  (* Readable again, and b gone: b's row goes, a's is refreshed. *)
+  ignore (F.ingest ctx env);
+  Alcotest.(check bool)
+    "gone manifest: row deleted" true
+    (row ctx key "b/package.json" = None);
+  Alcotest.(check bool) "a still there" true (row ctx key "a/package.json" <> None)
+
 let unparseable_error_summary () =
   let r = remote ~n:2 ~texts:[ ("pk1/package.json", "{{ not json") ] "broken" in
   let s = ingest r in
@@ -270,6 +308,8 @@ let () =
         [ Alcotest.test_case "case" `Quick unchanged_tree_reads_nothing ] );
       ("skip: one changed blob", [ Alcotest.test_case "case" `Quick one_changed_blob ]);
       ("skip: local always reads", [ Alcotest.test_case "case" `Quick local_always_reads ]);
+      ( "skip: local failure keeps the row",
+        [ Alcotest.test_case "case" `Quick local_failure_keeps_row ] );
       ( "skip: unparseable error summary",
         [ Alcotest.test_case "case" `Quick unparseable_error_summary ] );
       ( "skip: failure keeps, not found deletes",
