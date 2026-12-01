@@ -43,7 +43,8 @@ let env_max_manifests = "LIBRARY_INDEX_MAX_MANIFESTS"
 
 let resolve_max_manifests ?explicit ~env () =
   match explicit with
-  | Some n -> n
+  | Some n when n >= 1 -> n
+  | Some _ -> default_max_manifests
   | None -> (
       match Option.bind env (fun v -> int_of_string_opt (String.trim v)) with
       | Some n when n >= 1 && n <= 100_000 -> n

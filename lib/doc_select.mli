@@ -31,8 +31,9 @@
     (the root, [docs/] included, is unchanged). Several READMEs in one directory give the
     best-ranked name only (case-insensitive); an extension-less README is Markdown. Each
     path is retained once, in the first group that has it. At most {!max_files} paths are
-    selected, by one cut over the whole ordered list (root README, root documents or API
-    files, package READMEs, package documents). Paths are sorted within each group. *)
+    selected, by one cut over the whole ordered list (root README, root documents, package
+    READMEs, package documents, then the API files of the fallback, so the cap never drops
+    package documents). Paths are sorted within each group. *)
 
 type kind = Readme | Doc | Api
 
@@ -55,11 +56,12 @@ val select :
     the order above. [parsed] are the manifests of the repository (every one read, in read
     order; default none, which gives the root documents alone): they are merged once with
     [Manifest_core.merge], and selection uses each target's own directory and each
-    package's own directory, never the first-wins fields of the merge. Duplicates, empty
-    paths and absolute or [..] paths are ignored. [language] is the repository's primary
-    language (default: {!Classify.language_of_files} of [paths]); [manifests] the root
-    manifest files read ({!Api_item.manifest_files}), which detection and the TypeScript
-    entry points use. *)
+    package's own directory, never the first-wins fields of the merge. An anchor under an
+    {!Api_item.skipped} directory segment (for example [deps/] or [test/]) is ignored.
+    Duplicates, empty paths and absolute or [..] paths are ignored. [language] is the
+    repository's primary language (default: {!Classify.language_of_files} of [paths]);
+    [manifests] the root manifest files read ({!Api_item.manifest_files}), which detection
+    and the TypeScript entry points use. *)
 
 val api_paths :
   ?language:string -> ?manifests:(string * string) list -> string list -> string list

@@ -634,6 +634,8 @@ let manifests_max_argument_and_env () =
   Alcotest.(check int) "100000" 100000 (r (Some "100000"));
   Alcotest.(check int) "unset" 600 (r None);
   Alcotest.(check int) "argument wins" 7 (r ~explicit:7 (Some "5"));
+  Alcotest.(check int) "explicit 0 falls back" 600 (r ~explicit:0 (Some "5"));
+  Alcotest.(check int) "explicit negative falls back" 600 (r ~explicit:(-3) None);
   Unix.putenv "LIBRARY_INDEX_MAX_MANIFESTS" "abc";
   Alcotest.(check int) "environment read" 600 (Doc_fetch.max_manifests ());
   Unix.putenv "LIBRARY_INDEX_MAX_MANIFESTS" " 5 ";
@@ -1010,11 +1012,29 @@ let selection_api_fallback () =
   Alcotest.check strs "fallback kept, package documents added"
     [
       "README.md:readme";
-      "src/x.mli:api";
       "libs/foo/README.md:readme";
       "libs/foo/docs/g.md:doc";
+      "src/x.mli:api";
     ]
     (shown (Doc_select.select ~language:"OCaml" ~parsed:(parsed files) paths))
+
+let selection_api_fallback_cap () =
+  let mlis = List.init 250 (fun i -> Printf.sprintf "src/m%03d.mli" i) in
+  let files = [ ("libs/a/dune", pub_lib "a"); ("libs/b/dune", pub_lib "b") ] in
+  let paths =
+    ("README.md" :: mlis)
+    @ [ "libs/a/dune"; "libs/a/README.md"; "libs/b/dune"; "libs/b/README.md" ]
+  in
+  let got = Doc_select.select ~language:"OCaml" ~parsed:(parsed files) paths in
+  Alcotest.(check int) "200" 200 (List.length got);
+  Alcotest.check strs "package READMEs kept before the API files"
+    [
+      "README.md:readme";
+      "libs/a/README.md:readme";
+      "libs/b/README.md:readme";
+      "src/m000.mli:api";
+    ]
+    (List.filteri (fun i _ -> i < 4) (shown got))
 
 let selection_cap_order () =
   let root_docs n = List.init n (fun i -> Printf.sprintf "N%03d.md" i) in
@@ -1291,6 +1311,8 @@ let () =
         [ Alcotest.test_case "case" `Quick selection_unchanged ] );
       ( "selection: Api fallback kept with package README",
         [ Alcotest.test_case "case" `Quick selection_api_fallback ] );
+      ( "selection: Api fallback files come after package documents under the cap",
+        [ Alcotest.test_case "case" `Quick selection_api_fallback_cap ] );
       ( "selection: 200 cap and ordering",
         [ Alcotest.test_case "case" `Quick selection_cap_order ] );
       ( "manifests: tier order and cap note",

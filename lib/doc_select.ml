@@ -135,21 +135,24 @@ let select ?language ?manifests ?(parsed = []) paths =
     List.filter (fun p -> String.starts_with ~prefix:"docs/" p && is_md p) paths
     @ List.filter root_doc paths
   in
-  let rest =
-    if docs <> [] then List.map (fun p -> (p, Doc)) docs
+  (* The Api fallback is decided by the root documents alone, but its files come last in
+     the order, so that the cap never drops package documents. *)
+  let root_docs = if docs <> [] then List.map (fun p -> (p, Doc)) docs else [] in
+  let api =
+    if docs <> [] then []
     else
       List.map
         (fun p -> (p, Api))
         (Extract.select (api_context ?language ?manifests paths))
   in
-  (* The Api fallback above is decided by the root documents alone. *)
   let readmes, pkg_docs = package_documents paths parsed in
   take max_files
     (dedup
        ((match readme with Some p -> [ (p, Readme) ] | None -> [])
-       @ rest
+       @ root_docs
        @ List.map (fun p -> (p, Readme)) readmes
-       @ List.map (fun p -> (p, Doc)) pkg_docs))
+       @ List.map (fun p -> (p, Doc)) pkg_docs
+       @ api))
 
 type format = Markdown | Mli | Plain
 

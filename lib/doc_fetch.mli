@@ -97,8 +97,9 @@ val default_max_manifests : int
 (** [600]. *)
 
 val resolve_max_manifests : ?explicit:int -> env:string option -> unit -> int
-(** [resolve_max_manifests ?explicit ~env ()] is [explicit] when given, else [env] (the
-    value of [LIBRARY_INDEX_MAX_MANIFESTS]) parsed as a trimmed integer and accepted when
+(** [resolve_max_manifests ?explicit ~env ()] is [explicit] when given and at least 1 (a
+    smaller one is {!default_max_manifests}), else [env] (the value of
+    [LIBRARY_INDEX_MAX_MANIFESTS]) parsed as a trimmed integer and accepted when
     [1 <= n <= 100000], else {!default_max_manifests}. *)
 
 val max_manifests : ?explicit:int -> unit -> int

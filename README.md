@@ -180,8 +180,9 @@ rules` (`rules`: the library's usage conventions, shown first by `query-docs`).
   the root is a package README, then the direct `*.md` children of the `docs/` next to it (one level) are package
   documents. A README in a directory with no public target, a README under a `specs/` or `formal/` directory, and the
   root README (already a root document) are not package documents. The Api fallback is decided by the root documents
-  alone; package documents are added in both cases. Order: root README, root `docs/**` and `*.md` (or API files),
-  package READMEs, package documents; at most 200 files in all.
+  alone; package documents are added in both cases. Order: root README, root `docs/**` and `*.md`, package READMEs,
+  package documents, then the API files of the fallback (so the cap never drops package documents); at most 200
+  files in all.
 - Source: the local checkout (`git ls-files`, regular files only) when there is one, else the forge through
   GET-only `gh api` / `glab api` calls. A file whose blob id did not change is not fetched again.
 - Chunks: markdown is split at h1–h3 headings; an API file gives one chunk per public item, titled
