@@ -87,55 +87,67 @@ let stamp_docs db (r : Doc_fetch.result) =
       match r.target.pushed_at with Some p -> set (Db.text p) | None -> ())
   | _ -> ()
 
+(* A repository that turned campaign (or otherwise ineligible) between the fetch and this
+   write gets nothing: the eligibility is read again inside the transaction. *)
+let still_eligible db repo_id =
+  Db.query_one db
+    ("SELECT 1 FROM repos WHERE id = ? AND " ^ Eligibility.docs_eligible ())
+    [ Db.int repo_id ]
+    (fun _ -> ())
+  <> None
+
 let write_one db ~now c (r : Doc_fetch.result) =
   Db.with_txn db (fun () ->
-      List.iter
-        (fun (d : Doc_store.doc) ->
-          let package = List.assoc_opt d.path r.attribution in
-          match Doc_store.write db ?package ~repo_id:r.target.repo_id ~now d with
-          | Doc_store.Unchanged -> c.unchanged <- c.unchanged + 1
-          | New | Changed -> c.written <- c.written + 1)
-        r.docs;
-      (match r.keep with
-      | Some keep ->
-          c.removed <-
-            c.removed + Doc_store.remove_except db ~repo_id:r.target.repo_id keep
-      | None -> ());
-      (* Documents that were not fetched again follow a changed attribution too. *)
-      if r.keep <> None then
-        Doc_store.apply_packages db ~repo_id:r.target.repo_id r.attribution;
-      Option.iter (Doc_store.replace_packages db ~repo_id:r.target.repo_id) r.packages;
-      List.iter (Doc_store.write_manifest db ~repo_id:r.target.repo_id) r.manifest_rows;
-      Option.iter
-        (fun keep ->
-          ignore (Doc_store.remove_manifests_except db ~repo_id:r.target.repo_id keep))
-        r.manifest_keep;
-      (match r.scan with
-      | Some (files, keep) ->
-          List.iter
-            (fun (f : Doc_fetch.scan_file) ->
-              match
-                Api_store.write_file db ~repo_id:r.target.repo_id ~path:f.path
-                  ~text:f.text ~blob_sha:f.blob_sha
-              with
-              | Api_store.Unchanged -> ()
-              | New | Changed -> c.scanned <- c.scanned + 1)
-            files;
-          ignore (Api_store.remove_except db ~repo_id:r.target.repo_id keep)
-      | None -> ());
-      stamp_docs db r;
-      Option.iter
-        (fun aliases ->
-          Db.run db "UPDATE repos SET aliases = ? WHERE id = ?"
-            [
-              (if aliases = [] then Sqlite3.Data.NULL
-               else
-                 Db.rtext
-                   (Yojson.Safe.to_string (`List (List.map (fun a -> `String a) aliases))));
-              Db.int r.target.repo_id;
-            ])
-        r.aliases;
-      Ok ())
+      if not (still_eligible db r.target.repo_id) then Ok ()
+      else (
+        List.iter
+          (fun (d : Doc_store.doc) ->
+            let package = List.assoc_opt d.path r.attribution in
+            match Doc_store.write db ?package ~repo_id:r.target.repo_id ~now d with
+            | Doc_store.Unchanged -> c.unchanged <- c.unchanged + 1
+            | New | Changed -> c.written <- c.written + 1)
+          r.docs;
+        (match r.keep with
+        | Some keep ->
+            c.removed <-
+              c.removed + Doc_store.remove_except db ~repo_id:r.target.repo_id keep
+        | None -> ());
+        (* Documents that were not fetched again follow a changed attribution too. *)
+        if r.keep <> None then
+          Doc_store.apply_packages db ~repo_id:r.target.repo_id r.attribution;
+        Option.iter (Doc_store.replace_packages db ~repo_id:r.target.repo_id) r.packages;
+        List.iter (Doc_store.write_manifest db ~repo_id:r.target.repo_id) r.manifest_rows;
+        Option.iter
+          (fun keep ->
+            ignore (Doc_store.remove_manifests_except db ~repo_id:r.target.repo_id keep))
+          r.manifest_keep;
+        (match r.scan with
+        | Some (files, keep) ->
+            List.iter
+              (fun (f : Doc_fetch.scan_file) ->
+                match
+                  Api_store.write_file db ~repo_id:r.target.repo_id ~path:f.path
+                    ~text:f.text ~blob_sha:f.blob_sha
+                with
+                | Api_store.Unchanged -> ()
+                | New | Changed -> c.scanned <- c.scanned + 1)
+              files;
+            ignore (Api_store.remove_except db ~repo_id:r.target.repo_id keep)
+        | None -> ());
+        stamp_docs db r;
+        Option.iter
+          (fun aliases ->
+            Db.run db "UPDATE repos SET aliases = ? WHERE id = ?"
+              [
+                (if aliases = [] then Sqlite3.Data.NULL
+                 else
+                   Db.rtext
+                     (Yojson.Safe.to_string
+                        (`List (List.map (fun a -> `String a) aliases))));
+                Db.int r.target.repo_id;
+              ])
+          r.aliases;
+        Ok ()))
 
 let gap_of (r : Doc_fetch.result) =
   match r.failures with

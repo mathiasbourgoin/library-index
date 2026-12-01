@@ -361,6 +361,88 @@ let sub_package_alias_not_resolvable () =
   Alcotest.(check bool) "search does not surface it" false (surfaced ());
   Alcotest.(check (option string)) "aliases cleared" None (col ctx key "aliases")
 
+(* ------------------------------------------------------------ aliases, defense in depth *)
+
+let refreshed_hidden () =
+  let ctx, key, dir =
+    P.ctx_with_local ~name:"secret-repo" ~files:hidden_files ~what:"secretrepo tooling" ()
+  in
+  ignore (P.refresh ctx);
+  (ctx, key, dir)
+
+let finds_hidden (ctx : Ctx.t) key =
+  let candidates =
+    match
+      Ops.resolve_library_id ctx
+        (`Assoc [ ("libraryName", `String "hidden_pkg"); ("query", `String "hidden_pkg") ])
+    with
+    | Ok j -> ( match member "candidates" j with `List l -> l | _ -> [])
+    | Error _ -> []
+  in
+  let searched =
+    match Ops.search ctx (`Assoc [ ("query", `String "hidden_pkg") ]) with
+    | Ok sc -> contains (Yojson.Safe.to_string (member "hits" sc)) key
+    | Error _ -> false
+  in
+  (candidates <> [], searched)
+
+let import_raw_campaign_clears_aliases () =
+  let ctx, key, _ = refreshed_hidden () in
+  Alcotest.(check (pair bool bool)) "before" (true, true) (finds_hidden ctx key);
+  let row =
+    `Assoc
+      [
+        ("key", `String key);
+        ("host", `String "local");
+        ("owner", `String "");
+        ("name", `String "secret-repo");
+        ("full_name", `String "secret-repo");
+        ("description", `String "d");
+        ("synopsis", `String "s");
+        ("campaign", `Bool true);
+      ]
+  in
+  ignore
+    (ok_or_fail (Db.with_txn ctx.db (fun () -> Import_raw.upsert_fetched ~id ctx.db row)));
+  Alcotest.(check (option string)) "aliases cleared" None (col ctx key "aliases");
+  Alcotest.(check (pair bool bool))
+    "after import-raw" (false, false) (finds_hidden ctx key)
+
+(* A mark from another process between the fetch and the write: the write sees the row
+   ineligible inside its transaction and stores nothing. *)
+let write_after_concurrent_mark () =
+  let ctx, key, _ = P.ctx_with_local ~name:"secret-repo" ~files:hidden_files () in
+  let fake = Fake_forge.runner (Fake_forge.create ()) in
+  let env =
+    {
+      (Fake_forge.env (Fake_forge.create ())) with
+      run =
+        (fun ~timeout argv ->
+          if Array.length argv > 0 && argv.(0) = "git" then (
+            let r = Proc.run ~timeout argv in
+            if List.mem "ls-files" (Array.to_list argv) then
+              Db.run ctx.db "UPDATE repos SET campaign = 1 WHERE key = ?" [ Db.text key ];
+            r)
+          else fake ~timeout argv);
+    }
+  in
+  ignore (Test_support.Doc_fixture.ingest ctx env);
+  Alcotest.(check (option string)) "no aliases written" None (col ctx key "aliases");
+  Alcotest.(check (triple int int int)) "nothing written" (0, 0, 0) (package_rows ctx key)
+
+(* Stale confidential row (flag set, aliases still there): every read ignores them. *)
+let read_side_ignores_confidential_aliases () =
+  let ctx, key, _ = refreshed_hidden () in
+  Db.run ctx.db "UPDATE repos SET campaign = 1 WHERE key = ?" [ Db.text key ];
+  Alcotest.(check bool) "aliases still stored" true (col ctx key "aliases" <> None);
+  Alcotest.(check (pair bool bool))
+    "resolve-library-id and search ignore them" (false, false) (finds_hidden ctx key);
+  let groups = Yojson.Safe.to_string (Copies_view.copies ctx "hidden_pkg") in
+  Alcotest.(check bool) "copies seeds ignore them" false (contains groups key);
+  (* A non-confidential row keeps resolving by alias. *)
+  Db.run ctx.db "UPDATE repos SET campaign = 0 WHERE key = ?" [ Db.text key ];
+  Alcotest.(check (pair bool bool)) "eligible again" (true, true) (finds_hidden ctx key)
+
 let () =
   run "campaign"
     [
@@ -379,6 +461,12 @@ let () =
         [ Alcotest.test_case "case" `Quick repo_delete_cascades ] );
       ( "packages: no leak in search query-docs get",
         [ Alcotest.test_case "case" `Quick no_leak_in_search_query_docs_get ] );
+      ( "aliases: import-raw campaign clears them",
+        [ Alcotest.test_case "case" `Quick import_raw_campaign_clears_aliases ] );
+      ( "aliases: write after a concurrent mark",
+        [ Alcotest.test_case "case" `Quick write_after_concurrent_mark ] );
+      ( "aliases: read side ignores confidential rows",
+        [ Alcotest.test_case "case" `Quick read_side_ignores_confidential_aliases ] );
       ( "packages: sub-package alias not resolvable",
         [ Alcotest.test_case "case" `Quick sub_package_alias_not_resolvable ] );
     ]
