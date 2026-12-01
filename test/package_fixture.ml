@@ -56,11 +56,11 @@ let parsed files =
     (fun (path, text) -> Result.to_option (Ocaml_manifest.parse ~path text))
     files
 
-let ctx_with_local ?(name = "octarizer") ?(files = octarizer_files) () =
+let ctx_with_local ?(name = "octarizer") ?(files = octarizer_files) ?what () =
   let ctx = Support.empty_ctx () in
   let dir = Support.temp_dir () in
   F.git_checkout dir files;
-  let key = F.insert_repo ctx ~host:"local" ~owner:"" ~local_dir:dir name in
+  let key = F.insert_repo ctx ~host:"local" ~owner:"" ~local_dir:dir ?what name in
   (ctx, key, dir)
 
 let refresh ?(full = false) (ctx : Ctx.t) =

@@ -272,6 +272,91 @@ let repo_delete_cascades () =
   Alcotest.(check int) "manifests cascade" 0 (left "manifests");
   Alcotest.(check int) "documents cascade" 0 (left "documents")
 
+(* A repository whose package documents are stored, then flagged campaign without any
+   purge: the stored fiche, README and package rows must never be served. *)
+let hidden_files =
+  [
+    P.dune_project;
+    ("README.md", "# Secret\n\nsecretword in the root readme\n");
+    ("libs/hidden/dune", P.pub_lib "hidden_pkg");
+    ("libs/hidden/README.md", "# Hidden\n\nhiddenword in a package readme\n");
+  ]
+
+let hidden_markers = [ "hidden_pkg"; "libs/hidden"; "\"package\"" ]
+
+let stale_campaign () =
+  let ctx, key, _ =
+    P.ctx_with_local ~name:"secret-repo" ~files:hidden_files ~what:"secretrepo tooling" ()
+  in
+  ignore (P.refresh ctx);
+  Alcotest.(check bool)
+    "stored before the flag" true
+    (List.mem ".library-index/packages/ocaml/hidden_pkg.md" (P.doc_paths ctx key));
+  Db.run ctx.db "UPDATE repos SET campaign = 1 WHERE key = ?" [ Db.text key ];
+  (ctx, key)
+
+let no_marker what text =
+  List.iter
+    (fun m -> Alcotest.(check bool) (what ^ ": no " ^ m) false (contains text m))
+    hidden_markers
+
+(* The answer as text, without the echo of the query (which may name the marker). *)
+let text_of = function
+  | Ok (`Assoc l) -> Yojson.Safe.to_string (`Assoc (List.remove_assoc "query" l))
+  | Ok j -> Yojson.Safe.to_string j
+  | Error e -> e
+
+let no_leak_in_search_query_docs_get () =
+  let ctx, key = stale_campaign () in
+  List.iter
+    (fun q ->
+      no_marker ("search " ^ q)
+        (text_of (Ops.search ctx (`Assoc [ ("query", `String q) ]))))
+    [ "hiddenword"; "secretword"; "secretrepo"; "hidden_pkg"; "hidden" ];
+  List.iter
+    (fun detail ->
+      no_marker "query-docs"
+        (text_of
+           (Ops.query_docs ctx
+              (`Assoc
+                 [
+                   ("libraryId", `String key);
+                   ("query", `String "hiddenword");
+                   ("detail", `String detail);
+                 ]))))
+    [ "brief"; "standard"; "full" ];
+  no_marker "get" (text_of (Repo_view.get ctx key));
+  match Repo_view.get ctx key with
+  | Ok g ->
+      Alcotest.(check string)
+        "get lists no document" "[]"
+        (Yojson.Safe.to_string (member "documents" g))
+  | Error _ -> ()
+
+let sub_package_alias_not_resolvable () =
+  let ctx, key = stale_campaign () in
+  let resolved name =
+    match Resolve.resolve ctx.db name with Ok r -> Some r.key | Error _ -> None
+  in
+  Alcotest.(check (option string))
+    "resolve-library-id hidden_pkg" None (resolved "hidden_pkg");
+  let candidates =
+    match
+      Ops.resolve_library_id ctx
+        (`Assoc [ ("libraryName", `String "hidden_pkg"); ("query", `String "hidden_pkg") ])
+    with
+    | Ok j -> ( match member "candidates" j with `List l -> l | _ -> [])
+    | Error _ -> []
+  in
+  Alcotest.(check int) "no candidate" 0 (List.length candidates);
+  let surfaced q =
+    match Ops.search ctx (`Assoc [ ("query", `String q) ]) with
+    | Ok sc -> contains (Yojson.Safe.to_string sc) key
+    | Error _ -> false
+  in
+  Alcotest.(check bool)
+    "search hidden_pkg does not surface it" false (surfaced "hidden_pkg")
+
 let () =
   run "campaign"
     [
@@ -288,4 +373,8 @@ let () =
         [ Alcotest.test_case "case" `Quick turning_campaign_purges ] );
       ( "packages: repo delete cascades",
         [ Alcotest.test_case "case" `Quick repo_delete_cascades ] );
+      ( "packages: no leak in search query-docs get",
+        [ Alcotest.test_case "case" `Quick no_leak_in_search_query_docs_get ] );
+      ( "packages: sub-package alias not resolvable",
+        [ Alcotest.test_case "case" `Quick sub_package_alias_not_resolvable ] );
     ]

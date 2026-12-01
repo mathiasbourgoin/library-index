@@ -64,21 +64,26 @@ let usage_json db id =
 
 let documents_json db id ~doc_uri =
   Db.query db
-    ("SELECT path, kind, title, source, fetched_at FROM documents WHERE repo_id = ? AND \
-      repo_id IN (SELECT id FROM repos WHERE " ^ Eligibility.docs_eligible ()
+    ("SELECT path, kind, title, source, fetched_at, package FROM documents WHERE repo_id \
+      = ? AND repo_id IN (SELECT id FROM repos WHERE " ^ Eligibility.docs_eligible ()
    ^ ") ORDER BY CASE kind WHEN 'readme' THEN 0 WHEN 'doc' THEN 1 ELSE 2 END, path")
     [ Db.int id ]
     (fun r ->
       let path = Option.value (Db.to_string_opt r.(0)) ~default:"" in
       `Assoc
-        [
-          ("path", `String path);
-          ("kind", column_json "" r.(1));
-          ("title", column_json "" r.(2));
-          ("source", column_json "" r.(3));
-          ("fetched_at", column_json "" r.(4));
-          ("uri", Jsonx.of_string_opt (doc_uri path));
-        ])
+        ([
+           ("path", `String path);
+           ("kind", column_json "" r.(1));
+           ("title", column_json "" r.(2));
+           ("source", column_json "" r.(3));
+           ("fetched_at", column_json "" r.(4));
+           ("uri", Jsonx.of_string_opt (doc_uri path));
+         ]
+        (* The [package] key only when the document has a package. *)
+        @
+        match Docs_query.package_json db ~repo_id:id (Db.to_string_opt r.(5)) with
+        | Some p -> [ ("package", p) ]
+        | None -> []))
 
 let get (ctx : Ctx.t) ident =
   match Resolve.resolve ctx.db ident with

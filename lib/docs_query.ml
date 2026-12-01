@@ -11,19 +11,31 @@ let counts db =
   |> ignore;
   tbl
 
+(* A package README or package document weighs 1.10, a fiche (a generated
+   [.library-index/packages/] document) 0.90: findable, never displacing real content. A
+   repository document (no package) weighs 1.0. *)
+let package_boost = 1.10
+let fiche_penalty = 0.90
+let fiche_prefix = ".library-index/packages/"
+
 (* Only a documentation-eligible row's documents are ever served, even if a document of a
    row that has just become confidential is still stored. *)
 let sql kind_sql =
   Printf.sprintf
     {|SELECT c.title, d.path, d.kind, d.source,
   snippet(doc_chunks_fts, 1, '[', ']', '…', 24), c.text,
-  -bm25(doc_chunks_fts, 3.0, 1.0) AS score
+  -bm25(doc_chunks_fts, 3.0, 1.0) * CASE
+    WHEN d.package IS NULL THEN 1.0
+    WHEN d.path LIKE '%s%%' THEN %F
+    ELSE %F END AS score,
+  d.package
 FROM doc_chunks_fts JOIN doc_chunks c ON c.id = doc_chunks_fts.rowid
   JOIN documents d ON d.id = c.doc_id JOIN repos r ON r.id = d.repo_id
 WHERE doc_chunks_fts MATCH ? AND d.repo_id = ? AND %s%s
 ORDER BY score DESC, CASE d.kind WHEN 'doc' THEN 0 WHEN 'readme' THEN 1 ELSE 2 END,
   d.path, c.ord
 LIMIT ?|}
+    fiche_prefix fiche_penalty package_boost
     (Eligibility.docs_eligible ~alias:"r" ())
     kind_sql
 
@@ -35,6 +47,7 @@ type hit = {
   snippet : string;
   text : string;
   score : float;
+  package : string option;
 }
 
 let hit r =
@@ -47,6 +60,7 @@ let hit r =
     snippet = s 4;
     text = s 5;
     score = (match r.(6) with Sqlite3.Data.FLOAT f -> f | _ -> 0.);
+    package = Db.to_string_opt r.(7);
   }
 
 let run db ~repo_id ~fts ~kind ~limit =
@@ -59,38 +73,60 @@ let run db ~repo_id ~fts ~kind ~limit =
 
 let uri_json repo_uri path = Jsonx.of_string_opt (repo_uri path)
 
+let package_json db ~repo_id package =
+  Option.bind package (fun name ->
+      Db.query_one db
+        ("SELECT p.name, p.dir, p.ecosystem, p.synopsis FROM packages p JOIN repos r ON \
+          r.id = p.repo_id WHERE p.repo_id = ? AND p.name = ? AND "
+        ^ Eligibility.docs_eligible ~alias:"r" ()
+        ^ " ORDER BY p.ecosystem LIMIT 1")
+        [ Db.int repo_id; Db.text name ]
+        (fun r ->
+          let s i = Jsonx.of_string_opt (Db.to_string_opt r.(i)) in
+          `Assoc [ ("name", s 0); ("dir", s 1); ("ecosystem", s 2); ("synopsis", s 3) ]))
+
+(* The [package] key is present only when the document has a package and its row is
+   served: absent, never null. *)
+let with_package db ~repo_id package fields =
+  match package_json db ~repo_id package with
+  | Some p -> fields @ [ ("package", p) ]
+  | None -> fields
+
 let best_excerpt db ~repo_id ~repo_uri ~fts ~kind =
   match run db ~repo_id ~fts ~kind ~limit:1 with
   | h :: _ ->
       Some
         (`Assoc
+           (with_package db ~repo_id h.package
+              [
+                ("title", `String h.title);
+                ("path", `String h.path);
+                ("kind", `String h.kind);
+                ("snippet", `String h.snippet);
+                ("uri", uri_json repo_uri h.path);
+              ]))
+  | [] -> None
+
+let excerpt_json db ~repo_id ~detail ~repo_uri h =
+  let uri = ("uri", uri_json repo_uri h.path) in
+  `Assoc
+    (with_package db ~repo_id h.package
+       (match (detail : Opts.detail) with
+       | Brief -> [ ("title", `String h.title); ("path", `String h.path); uri ]
+       | Standard | Full ->
+           let body =
+             if detail = Full then ("text", `String h.text)
+             else ("snippet", `String h.snippet)
+           in
            [
              ("title", `String h.title);
              ("path", `String h.path);
              ("kind", `String h.kind);
-             ("snippet", `String h.snippet);
-             ("uri", uri_json repo_uri h.path);
-           ])
-  | [] -> None
-
-let excerpt_json ~detail ~repo_uri h =
-  let uri = ("uri", uri_json repo_uri h.path) in
-  match (detail : Opts.detail) with
-  | Brief -> `Assoc [ ("title", `String h.title); ("path", `String h.path); uri ]
-  | Standard | Full ->
-      let body =
-        if detail = Full then ("text", `String h.text) else ("snippet", `String h.snippet)
-      in
-      `Assoc
-        [
-          ("title", `String h.title);
-          ("path", `String h.path);
-          ("kind", `String h.kind);
-          ("source", `String h.source);
-          body;
-          ("score", `Float h.score);
-          uri;
-        ]
+             ("source", `String h.source);
+             body;
+             ("score", `Float h.score);
+             uri;
+           ]))
 
 (* ------------------------------------------------------------ the library *)
 
@@ -199,5 +235,8 @@ let query (ctx : Ctx.t) ~library ~query ~limit ~kind ~detail ~filters =
               ] );
         ]
        @ (match lib.rules with Some r -> [ ("rules", `String r) ] | None -> [])
-       @ [ ("excerpts", `List (List.map (excerpt_json ~detail ~repo_uri) hits)) ]
+       @ [
+           ( "excerpts",
+             `List (List.map (excerpt_json ctx.db ~repo_id:id ~detail ~repo_uri) hits) );
+         ]
        @ match hint with Some h -> [ ("hint", `String h) ] | None -> []))
