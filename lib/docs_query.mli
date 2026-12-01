@@ -14,6 +14,12 @@ val default_limit : int
 val max_limit : int
 (** [20] excerpts. *)
 
+val fiche_prefix : string
+(** [".library-index/packages/"]: the path prefix of a generated package fiche. *)
+
+val fiche_penalty : float
+(** [0.90]: the factor applied to the score of a fiche chunk. *)
+
 val counts : Db.t -> (int, int) Hashtbl.t
 (** [counts db] maps a repository id to its number of documents (absent = 0); only
     documentation-eligible repositories are counted. *)

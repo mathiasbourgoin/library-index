@@ -335,6 +335,30 @@ let redacted_names_join () =
                 (Ops.query_docs ctx
                    (`Assoc [ ("libraryId", `String key); ("query", `String "needle") ]))))))
 
+(* find-capability applies the fiche penalty as well. *)
+let capability_fiche_penalty () =
+  let fiche = ".library-index/packages/ocaml/alpha.md" in
+  let ctx, _, _ =
+    seed
+      ~packages:[ pkg "ocaml" "alpha" "libs/a" ]
+      [
+        ("docs/guide.md", Doc_select.Doc, None, same_text);
+        (fiche, Doc_select.Doc, Some "alpha", same_text);
+      ]
+  in
+  let r = ok_or_fail (Ops.find_capability ctx (`Assoc [ ("query", `String "needle") ])) in
+  let uris = Yojson.Safe.to_string r in
+  let pos sub =
+    Option.map
+      (fun g -> fst (Re.Group.offset g 0))
+      (Re.exec_opt (Re.compile (Re.str sub)) uris)
+  in
+  Alcotest.(check bool)
+    "real document before the fiche" true
+    (match (pos "docs/guide.md", pos "alpha.md") with
+    | Some a, Some b -> a < b
+    | _ -> false)
+
 let () =
   run "responses"
     [
@@ -345,6 +369,8 @@ let () =
         [ Alcotest.test_case "case" `Quick schemas_optional_property ] );
       ( "package: redacted name still joins",
         [ Alcotest.test_case "case" `Quick redacted_names_join ] );
+      ( "ranking: find-capability fiche penalty",
+        [ Alcotest.test_case "case" `Quick capability_fiche_penalty ] );
       ("package: two ecosystems", [ Alcotest.test_case "case" `Quick two_ecosystems ]);
       ( "ranking: package boost and fiche penalty",
         [ Alcotest.test_case "case" `Quick package_boost_and_fiche_penalty ] );
