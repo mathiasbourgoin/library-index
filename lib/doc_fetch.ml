@@ -37,6 +37,8 @@ type result = {
   scan : (scan_file list * string list) option;
   manifest_rows : Doc_store.manifest_row list;
   manifest_keep : string list option;
+  attribution : (string * string) list;
+  packages : Doc_select.package list option;
 }
 
 let max_repo_bytes = 4 * 1024 * 1024
@@ -125,6 +127,8 @@ let empty t mode =
     scan = None;
     manifest_rows = [];
     manifest_keep = None;
+    attribution = [];
+    packages = None;
   }
 
 (* Keep documents in selection order while their total stays within the byte cap. *)
@@ -208,7 +212,7 @@ let manifest_state outcomes =
 
 (* Manifests feed language detection, the TypeScript entry points and the aliases. *)
 let selection t paths manifests parsed =
-  ( Doc_select.select ?language:t.language ~manifests ~parsed paths,
+  ( Doc_select.plan ?language:t.language ~manifests ~parsed paths,
     Manifest.aliases ~paths ~manifests,
     Doc_select.api_paths ?language:t.language ~manifests paths )
 
@@ -253,15 +257,17 @@ let from_local ~call ~cap t dir =
           (fun p -> Option.map (fun text -> (p, text)) (read_regular dir p))
           (root_manifests paths)
       in
-      let selected, aliases, api_paths = selection t paths manifests parsed in
+      let sel, aliases, api_paths = selection t paths manifests parsed in
       let docs =
         List.filter_map
           (fun (path, kind) ->
             Option.map
               (fun text ->
                 { Doc_store.path; kind; source = Local; text; blob_sha = None })
-              (read_regular dir path))
-          selected
+              (match List.assoc_opt path sel.fiches with
+              | Some fiche -> Some fiche
+              | None -> read_regular dir path))
+          sel.files
       in
       let docs, capped = within_bytes docs in
       let scanned =
@@ -288,6 +294,8 @@ let from_local ~call ~cap t dir =
         scan = Some (scanned, List.map (fun (f : scan_file) -> f.path) scanned);
         manifest_rows;
         manifest_keep;
+        attribution = sel.attribution;
+        packages = Some sel.packages;
       }
 
 (* ------------------------------------------------------------ forge API *)
@@ -395,14 +403,24 @@ let scanned_of ~api_paths fetched =
       | _ -> None)
     fetched
 
-let docs_of ~selected fetched =
+(* The documents in selection order: a fiche is generated, any other one is the fetched
+   one (none when its blob did not change). *)
+let docs_of ~(sel : Doc_select.plan) fetched =
+  let fetched =
+    List.filter_map
+      (fun ((path, kind, blob_sha), r) ->
+        match r with
+        | Ok text when List.mem_assoc path sel.files ->
+            Some { Doc_store.path; kind; source = Api; text; blob_sha }
+        | _ -> None)
+      fetched
+  in
   List.filter_map
-    (fun ((path, kind, blob_sha), r) ->
-      match r with
-      | Ok text when List.mem_assoc path selected ->
-          Some { Doc_store.path; kind; source = Api; text; blob_sha }
-      | _ -> None)
-    fetched
+    (fun (path, kind) ->
+      match List.assoc_opt path sel.fiches with
+      | Some text -> Some { Doc_store.path; kind; source = Api; text; blob_sha = None }
+      | None -> List.find_opt (fun (d : Doc_store.doc) -> d.path = path) fetched)
+    sel.files
 
 (* The manifests of the plan, in read order, outside the [max_api_fetches] budget. A root
    manifest is already fetched (aliases, extractors): its text is summarised, not fetched
@@ -463,20 +481,24 @@ let from_entries ~call ~cap ~full ~workers t entries =
   in
   let parsed = parsed_of_outcomes outcomes in
   let manifest_rows, manifest_keep = manifest_state outcomes in
-  let selected, aliases, api_paths = selection t paths manifests parsed in
+  let sel, aliases, api_paths = selection t paths manifests parsed in
+  (* A fiche is generated, never fetched. *)
+  let selected =
+    List.filter (fun (p, _) -> not (List.mem_assoc p sel.fiches)) sel.files
+  in
   let jobs, over =
     split_at max_api_fetches (due_jobs t ~full ~entries ~selected ~api_paths)
   in
   let fetched = fetch_all ~call ~workers t jobs in
   let scanned, scan_capped = scan_within_bytes (scanned_of ~api_paths fetched) in
-  let docs, byte_capped = within_bytes (docs_of ~selected fetched) in
+  let docs, byte_capped = within_bytes (docs_of ~sel fetched) in
   let failures = manifest_failures @ package_failures @ file_failures fetched in
   let capped = over <> [] || byte_capped || scan_capped in
   {
     (empty t From_api) with
     docs;
     (* Without every package manifest the selection may miss documents: remove none. *)
-    keep = (if package_failures = [] then Some (List.map fst selected) else None);
+    keep = (if package_failures = [] then Some (List.map fst sel.files) else None);
     notes = Option.to_list (manifest_note ~key:t.key ~max_manifests:cap plan);
     scan = Some (scanned, api_paths);
     capped;
@@ -486,6 +508,9 @@ let from_entries ~call ~cap ~full ~workers t entries =
     aliases = (if manifest_failures = [] then Some aliases else None);
     manifest_rows;
     manifest_keep = (if manifest_failures = [] then manifest_keep else None);
+    attribution = sel.attribution;
+    packages =
+      (if package_failures = [] && manifest_failures = [] then Some sel.packages else None);
   }
 
 let from_api ~call ~cap ~full ~workers t =

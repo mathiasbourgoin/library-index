@@ -85,6 +85,12 @@ WHERE r.key = ? ORDER BY d.path|}
       let s i = Option.value (Db.to_string_opt r.(i)) ~default:"" in
       (s 0, s 1, s 2))
 
+(* The documents that are files of the repository: no generated package fiche. *)
+let is_fiche p = String.starts_with ~prefix:".library-index/" p
+
+let docs_without_fiches (ctx : Ctx.t) key =
+  List.filter (fun (p, _, _) -> not (is_fiche p)) (docs ctx key)
+
 let chunk_titles (ctx : Ctx.t) key path =
   Db.query ctx.db
     {|SELECT c.title FROM doc_chunks c JOIN documents d ON d.id = c.doc_id

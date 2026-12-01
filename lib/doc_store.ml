@@ -177,3 +177,36 @@ let remove_manifests_except db ~repo_id keep =
           [ Db.int repo_id; Db.text p ];
         n + 1))
     0 stored
+
+(* ------------------------------------------------------------ packages *)
+
+let replace_packages db ~repo_id (packages : Doc_select.package list) =
+  Db.run db "DELETE FROM packages WHERE repo_id = ?" [ Db.int repo_id ];
+  List.iter
+    (fun (p : Doc_select.package) ->
+      Db.run db
+        "INSERT INTO packages(repo_id, ecosystem, name, dir, synopsis) VALUES (?, ?, ?, \
+         ?, ?)"
+        [
+          Db.int repo_id;
+          Db.text p.ecosystem;
+          Db.rtext p.name;
+          Db.text p.dir;
+          Db.rtext_opt p.synopsis;
+        ])
+    packages
+
+let apply_packages db ~repo_id attribution =
+  let stored =
+    Db.query db "SELECT path, package FROM documents WHERE repo_id = ?"
+      [ Db.int repo_id ]
+      (fun r ->
+        (Option.value (Db.to_string_opt r.(0)) ~default:"", Db.to_string_opt r.(1)))
+  in
+  List.iter
+    (fun (path, current) ->
+      let wanted = List.assoc_opt path attribution in
+      if wanted <> current then
+        Db.run db "UPDATE documents SET package = ? WHERE repo_id = ? AND path = ?"
+          [ package_value wanted; Db.int repo_id; Db.text path ])
+    stored

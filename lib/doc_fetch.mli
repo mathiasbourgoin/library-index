@@ -91,6 +91,14 @@ type result = {
   manifest_keep : string list option;
       (** The paths of [manifest_rows] when no manifest read failed: stored rows outside
           it are deleted. [None] (a read failed, or the listing did) deletes none. *)
+  attribution : (string * string) list;
+      (** {!Doc_select.plan}: the package of each package README, package document and
+          fiche ({!Doc_store.write} stores it; {!Doc_store.apply_packages} applies it to
+          the documents not fetched again). *)
+  packages : Doc_select.package list option;
+      (** The qualifying packages when the listing and every manifest read succeeded: they
+          replace the repository's [packages] rows ({!Doc_store.replace_packages}). [None]
+          keeps the stored ones. *)
 }
 
 val max_repo_bytes : int

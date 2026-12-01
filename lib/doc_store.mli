@@ -75,3 +75,15 @@ val write_manifest : Db.t -> repo_id:int -> manifest_row -> unit
 val remove_manifests_except : Db.t -> repo_id:int -> string list -> int
 (** [remove_manifests_except db ~repo_id keep] deletes the repository's rows whose path is
     not in [keep] and returns how many were deleted. *)
+
+(** {1 Packages} *)
+
+val replace_packages : Db.t -> repo_id:int -> Doc_select.package list -> unit
+(** [replace_packages db ~repo_id packages] replaces the repository's [packages] rows (the
+    metadata of the [package] response object); name and synopsis are redacted. *)
+
+val apply_packages : Db.t -> repo_id:int -> (string * string) list -> unit
+(** [apply_packages db ~repo_id attribution] sets [documents.package] of every stored
+    document of the repository to its package in [attribution] ([(path, package)]), or to
+    [NULL] when it is not there: documents that were not fetched again (unchanged blob)
+    follow a changed attribution too. *)

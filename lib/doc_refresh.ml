@@ -90,8 +90,9 @@ let stamp_docs db (r : Doc_fetch.result) =
 let write_one db ~now c (r : Doc_fetch.result) =
   Db.with_txn db (fun () ->
       List.iter
-        (fun d ->
-          match Doc_store.write db ~repo_id:r.target.repo_id ~now d with
+        (fun (d : Doc_store.doc) ->
+          let package = List.assoc_opt d.path r.attribution in
+          match Doc_store.write db ?package ~repo_id:r.target.repo_id ~now d with
           | Doc_store.Unchanged -> c.unchanged <- c.unchanged + 1
           | New | Changed -> c.written <- c.written + 1)
         r.docs;
@@ -100,6 +101,10 @@ let write_one db ~now c (r : Doc_fetch.result) =
           c.removed <-
             c.removed + Doc_store.remove_except db ~repo_id:r.target.repo_id keep
       | None -> ());
+      (* Documents that were not fetched again follow a changed attribution too. *)
+      if r.keep <> None then
+        Doc_store.apply_packages db ~repo_id:r.target.repo_id r.attribution;
+      Option.iter (Doc_store.replace_packages db ~repo_id:r.target.repo_id) r.packages;
       List.iter (Doc_store.write_manifest db ~repo_id:r.target.repo_id) r.manifest_rows;
       Option.iter
         (fun keep ->

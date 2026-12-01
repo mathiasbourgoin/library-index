@@ -332,7 +332,9 @@ let mli_fallback () =
 
 (* ------------------------------------------------------------ CHECK-23 *)
 
-let doc_count (ctx : Ctx.t) key = List.length (F.docs ctx key)
+(* The generated package fiches (.library-index/packages/...) are counted by the
+   li-store-packages tests; these older ones count the files of the repository. *)
+let doc_count (ctx : Ctx.t) key = List.length (F.docs_without_fiches ctx key)
 
 let chunk_ids (ctx : Ctx.t) key =
   Db.query ctx.db
@@ -1157,7 +1159,7 @@ let manifests_cap_complete () =
   Alcotest.(check (list (triple string string string)))
     "package README retained"
     [ ("README.md", "readme", "api"); ("pk0/README.md", "readme", "api") ]
-    (F.docs ctx key)
+    (F.docs_without_fiches ctx key)
 
 let manifests_parity () =
   let files =

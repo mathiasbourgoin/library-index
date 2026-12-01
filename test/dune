@@ -1,6 +1,6 @@
 (library
  (name test_support)
- (modules support fake_forge doc_fixture hardening_fixture)
+ (modules support fake_forge doc_fixture hardening_fixture package_fixture)
  (libraries library_index alcotest yojson unix ptime re))
 
 (tests

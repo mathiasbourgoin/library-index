@@ -63,6 +63,46 @@ val select :
     [manifests] the root manifest files read ({!Api_item.manifest_files}), which detection
     and the TypeScript entry points use. *)
 
+type package = {
+  ecosystem : string;  (** [ocaml], [js], [rust], [python] or [go]. *)
+  name : string;
+  dir : string;  (** Repository-relative directory ([.] for the root). *)
+  synopsis : string option;  (** {!Manifest.synopsis_line}: redacted, one line. *)
+}
+(** A package that gets a [packages] row and a fiche. *)
+
+type plan = {
+  files : (string * kind) list;  (** As {!select}, plus the fiches. *)
+  attribution : (string * string) list;
+      (** The package of each retained package README, package document and fiche (never a
+          root document). The package of a README several packages reach is the smallest
+          name; a README only anchors with no package name reach has none. *)
+  packages : package list;
+      (** Every package that qualifies, sorted by (ecosystem, name), whatever the cap
+          keeps: a non-internal dune target names it (ecosystem [ocaml]; synopsis from the
+          dune-project or opam package of that name) or it is a [package.json],
+          [Cargo.toml], [pyproject.toml] or [go.mod] package. A package only an opam file
+          or a dune-project declares gets none. The directory of an [ocaml] package is its
+          README's when it has one, else the common directory of its targets. *)
+  fiches : (string * string) list;
+      (** [(path, text)] of each retained fiche, a document of kind [doc]. *)
+}
+
+val plan :
+  ?language:string ->
+  ?manifests:(string * string) list ->
+  ?parsed:Manifest_core.t list ->
+  string list ->
+  plan
+(** [plan ?language ?manifests ?parsed paths] is {!select} with one generated fiche per
+    package at [.library-index/packages/<ecosystem>/<name>.md] ([name] with every
+    character outside [A-Za-z0-9._-] replaced by [_]; a collision gets [_2], [_3], ...),
+    after the package READMEs and before the package documents, so a fiche counts in
+    {!max_files} like a document. The fiche text is deterministic (no date): name,
+    ecosystem, directory, synopsis, the public libraries and executables, the retained
+    documents of the package, and no dependencies. Tracked repository files under
+    [.library-index/] are never selected. *)
+
 val api_paths :
   ?language:string -> ?manifests:(string * string) list -> string list -> string list
 (** [api_paths ?language ?manifests paths] is every file the detected extractors select
