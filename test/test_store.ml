@@ -71,10 +71,73 @@ let status () =
     "future is negative" (-1)
     (Status.age_days ~now (at "2026-10-04T00:00:00Z"))
 
+(* ------------------------------------------------------------ packages (li-store-packages) *)
+
+let package_of db ~repo_id path =
+  Option.join
+    (Db.query_one db "SELECT package FROM documents WHERE repo_id = ? AND path = ?"
+       [ Db.int repo_id; Db.text path ]
+       (fun r -> Db.to_string_opt r.(0)))
+
+let package_set_in_all_write_branches () =
+  let ctx = empty_ctx () in
+  let key = Test_support.Doc_fixture.insert_repo ctx ~owner:"acme" "lib" in
+  let repo_id =
+    Option.get
+      (Option.join
+         (Db.query_one ctx.db "SELECT id FROM repos WHERE key = ?"
+            [ Db.text key ]
+            (fun r -> Db.to_int_opt r.(0))))
+  in
+  let doc text : Doc_store.doc =
+    {
+      path = "libs/git/README.md";
+      kind = Doc_select.Readme;
+      source = Doc_store.Local;
+      text;
+      blob_sha = None;
+    }
+  in
+  let write ?package text =
+    Doc_store.write ctx.db ?package ~repo_id ~now:"2026-12-01T00:00:00Z" (doc text)
+  in
+  let show = Alcotest.(option string) in
+  (* New. *)
+  Alcotest.(check bool)
+    "new" true
+    (write ~package:"alpha" "# Git\n\ntext\n" = Doc_store.New);
+  Alcotest.check show "package on a new row" (Some "alpha")
+    (package_of ctx.db ~repo_id "libs/git/README.md");
+  (* Unchanged text, attribution changes. *)
+  Alcotest.(check bool)
+    "unchanged" true
+    (write ~package:"beta" "# Git\n\ntext\n" = Doc_store.Unchanged);
+  Alcotest.check show "package updated on the unchanged branch" (Some "beta")
+    (package_of ctx.db ~repo_id "libs/git/README.md");
+  (* Unchanged text, attribution removed. *)
+  Alcotest.(check bool)
+    "unchanged again" true
+    (write "# Git\n\ntext\n" = Doc_store.Unchanged);
+  Alcotest.check show "package removed on the unchanged branch" None
+    (package_of ctx.db ~repo_id "libs/git/README.md");
+  (* Changed text. *)
+  Alcotest.(check bool)
+    "changed" true
+    (write ~package:"gamma" "# Git\n\nother\n" = Doc_store.Changed);
+  Alcotest.check show "package on a changed row" (Some "gamma")
+    (package_of ctx.db ~repo_id "libs/git/README.md");
+  Alcotest.(check bool)
+    "changed to none" true
+    (write "# Git\n\nthird\n" = Doc_store.Changed);
+  Alcotest.check show "package cleared on a changed row" None
+    (package_of ctx.db ~repo_id "libs/git/README.md")
+
 let () =
   run "store"
     [
       ( "resolve",
         [ Alcotest.test_case "key, owner/name, bare name, ambiguity" `Quick resolve ] );
       ("status", [ Alcotest.test_case "injected clock thresholds" `Quick status ]);
+      ( "packages: package set in all write branches",
+        [ Alcotest.test_case "write" `Quick package_set_in_all_write_branches ] );
     ]

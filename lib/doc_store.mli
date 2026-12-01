@@ -28,10 +28,13 @@ val prepare : string -> string
 
 type change = New | Changed | Unchanged
 
-val write : Db.t -> repo_id:int -> now:string -> doc -> change
-(** [write db ~repo_id ~now d] upserts document [d.path] of the repository. A new or
-    changed text replaces its chunks and sets [fetched_at = now]; an unchanged one only
-    updates [kind], [source] and [blob_sha]. *)
+val write : Db.t -> ?package:string -> repo_id:int -> now:string -> doc -> change
+(** [write db ?package ~repo_id ~now d] upserts document [d.path] of the repository. A new
+    or changed text replaces its chunks and sets [fetched_at = now]; an unchanged one only
+    updates [kind], [source] and [blob_sha]. [package] (the package name only; the
+    ecosystem comes from the [packages] table) is stored in all three cases, so an
+    attribution that changed or disappeared is applied even when the text did not; absent
+    means a repository document ([NULL]). *)
 
 val remove_except : Db.t -> repo_id:int -> string list -> int
 (** [remove_except db ~repo_id keep] deletes the repository's documents whose path is not

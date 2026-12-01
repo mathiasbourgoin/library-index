@@ -37,15 +37,20 @@ let stored db ~repo_id path =
     [ Db.int repo_id; Db.text path ]
     (fun r -> (Option.value (Db.to_int_opt r.(0)) ~default:0, Db.to_string_opt r.(1)))
 
-let write db ~repo_id ~now d =
+let package_value = function Some p -> Db.text p | None -> Sqlite3.Data.NULL
+
+let write db ?package ~repo_id ~now d =
   let text = prepare d.text in
+  let package = package_value package in
   let sha = Sha256.hex text in
   let kind = Db.text (Doc_select.kind_name d.kind) in
   let source = Db.text (source_name d.source) in
   match stored db ~repo_id d.path with
   | Some (id, Some s) when s = sha ->
-      Db.run db "UPDATE documents SET kind = ?, source = ?, blob_sha = ? WHERE id = ?"
-        [ kind; source; blob_value d.blob_sha; Db.int id ];
+      Db.run db
+        "UPDATE documents SET kind = ?, source = ?, blob_sha = ?, package = ? WHERE id = \
+         ?"
+        [ kind; source; blob_value d.blob_sha; package; Db.int id ];
       Unchanged
   | existing ->
       let title = Db.rtext (Doc_select.title d.path text) in
@@ -55,7 +60,7 @@ let write db ~repo_id ~now d =
             delete_chunks db id;
             Db.run db
               "UPDATE documents SET kind = ?, title = ?, source = ?, fetched_at = ?, \
-               sha256 = ?, blob_sha = ?, text = ? WHERE id = ?"
+               sha256 = ?, blob_sha = ?, text = ?, package = ? WHERE id = ?"
               [
                 kind;
                 title;
@@ -64,13 +69,14 @@ let write db ~repo_id ~now d =
                 Db.text sha;
                 blob_value d.blob_sha;
                 Db.text text;
+                package;
                 Db.int id;
               ];
             (id, Changed)
         | None ->
             Db.run db
               "INSERT INTO documents(repo_id, path, kind, title, source, fetched_at, \
-               sha256, blob_sha, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+               sha256, blob_sha, text, package) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
               [
                 Db.int repo_id;
                 Db.text d.path;
@@ -81,6 +87,7 @@ let write db ~repo_id ~now d =
                 Db.text sha;
                 blob_value d.blob_sha;
                 Db.text text;
+                package;
               ];
             (Int64.to_int (Sqlite3.last_insert_rowid db), New)
       in
