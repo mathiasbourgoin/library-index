@@ -100,6 +100,20 @@ let get (ctx : Ctx.t) ident =
           let host = Option.value (named row "host") ~default:"" in
           let owner = Option.value (named row "owner") ~default:"" in
           let name = Option.value (named row "name") ~default:"" in
+          (* A confidential row never exposes its package aliases (sub-package names). *)
+          let confidential =
+            Eligibility.is_confidential
+              ~campaign:
+                (match named row "campaign" with Some c -> c <> "0" | None -> false)
+              ~host
+          in
+          let row =
+            if confidential then
+              List.map
+                (fun (k, v) -> if k = "aliases" then (k, Sqlite3.Data.NULL) else (k, v))
+                row
+            else row
+          in
           let cols = List.map (fun (k, v) -> (k, column_json k v)) row in
           let dirty =
             if Db.export_dirty ctx.db then [ ("export_dirty", `Bool true) ] else []

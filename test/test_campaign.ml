@@ -443,6 +443,18 @@ let read_side_ignores_confidential_aliases () =
   Db.run ctx.db "UPDATE repos SET campaign = 0 WHERE key = ?" [ Db.text key ];
   Alcotest.(check (pair bool bool)) "eligible again" (true, true) (finds_hidden ctx key)
 
+let get_hides_confidential_aliases () =
+  let ctx, key, _ = refreshed_hidden () in
+  let aliases () =
+    Yojson.Safe.to_string (member "aliases" (ok_or_fail (Repo_view.get ctx key)))
+  in
+  Alcotest.(check bool) "exposed while eligible" true (contains (aliases ()) "hidden_pkg");
+  Db.run ctx.db "UPDATE repos SET campaign = 1 WHERE key = ?" [ Db.text key ];
+  Alcotest.(check bool) "aliases still stored" true (col ctx key "aliases" <> None);
+  Alcotest.(check bool)
+    "not exposed once campaign" false
+    (contains (Yojson.Safe.to_string (ok_or_fail (Repo_view.get ctx key))) "hidden_pkg")
+
 let campaign_row_has_no_count () =
   let ctx, key, _ = refreshed_hidden () in
   let id = P.repo_id ctx key in
@@ -472,6 +484,8 @@ let () =
         [ Alcotest.test_case "case" `Quick repo_delete_cascades ] );
       ( "packages: no leak in search query-docs get",
         [ Alcotest.test_case "case" `Quick no_leak_in_search_query_docs_get ] );
+      ( "aliases: get hides them on a confidential row",
+        [ Alcotest.test_case "case" `Quick get_hides_confidential_aliases ] );
       ( "counts: campaign row reports no count",
         [ Alcotest.test_case "case" `Quick campaign_row_has_no_count ] );
       ( "aliases: import-raw campaign clears them",
