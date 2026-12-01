@@ -183,6 +183,25 @@ let fresh_and_foreign () =
         (contains e "needs 5" || contains e "version 5");
       Alcotest.(check bool) "foreign message" true (contains e "init --force")
 
+(* The migration runs the very DDL a fresh database gets: same table definitions. *)
+let migration_ddl_is_the_fresh_ddl () =
+  let sql db =
+    Db.query db
+      "SELECT name, sql FROM sqlite_master WHERE name IN ('packages', 'manifests') ORDER \
+       BY name"
+      [] (fun r -> (Db.to_string_opt r.(0), Db.to_string_opt r.(1)))
+  in
+  let fresh = sql (populated ()).db in
+  let path = downgrade (populated ()) ~to_:4 in
+  let db = ok_or_fail (Db.open_existing path) in
+  Alcotest.(check int) "both tables" 2 (List.length (sql db));
+  Alcotest.(check bool) "same definitions" true (fresh = sql db);
+  Alcotest.(check bool)
+    "exposed DDL is among the statements" true
+    (List.mem Schema_sql.packages Schema_sql.statements
+    && List.mem Schema_sql.manifests Schema_sql.statements);
+  Db.close db
+
 let () =
   run "db"
     [
@@ -191,6 +210,8 @@ let () =
         [ Alcotest.test_case "v3 to v5" `Quick v3_to_v5_single_transaction ] );
       ( "migration: failure rolls back chain",
         [ Alcotest.test_case "rollback" `Quick failure_rolls_back_chain ] );
+      ( "migration: ddl is the fresh ddl",
+        [ Alcotest.test_case "ddl" `Quick migration_ddl_is_the_fresh_ddl ] );
       ("migration: fts untouched", [ Alcotest.test_case "fts" `Quick fts_untouched ]);
       ( "migration: fresh v5 and foreign message",
         [ Alcotest.test_case "fresh and foreign" `Quick fresh_and_foreign ] );

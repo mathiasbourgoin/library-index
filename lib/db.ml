@@ -148,21 +148,11 @@ let step_3_to_4 db =
   exec db
     "ALTER TABLE repos ADD COLUMN created_by_registration INTEGER NOT NULL DEFAULT 0"
 
-(* The DDL of the two tables is the one of a fresh database ([Schema_sql.statements]), so
-   the two paths cannot drift. *)
-let version_5_tables db =
-  List.iter
-    (fun stmt ->
-      if
-        List.exists
-          (fun t -> String.starts_with ~prefix:("CREATE TABLE " ^ t ^ " (") stmt)
-          [ "packages"; "manifests" ]
-      then exec db stmt)
-    Schema_sql.statements
-
 let step_4_to_5 db =
   exec db "ALTER TABLE documents ADD COLUMN package TEXT";
-  version_5_tables db
+  (* The very DDL of a fresh database: the two paths cannot drift. *)
+  exec db Schema_sql.packages;
+  exec db Schema_sql.manifests
 
 (* Serialised (FR-130, spec FR-001): [BEGIN IMMEDIATE] takes the write lock first, then the
    version is read again inside the transaction, so a process that lost the race to another
