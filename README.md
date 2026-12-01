@@ -27,7 +27,9 @@ Resource_template, Prompt, Completion and Mcp_kit_stdio).
 
 `ocaml-manifest` (the pure manifest parsers) is not in the opam repository either: pin it and its sibling packages
 `manifest-core`, `manifest-cargo`, `manifest-pyproject`, `manifest-dune`, `manifest-go`, `manifest-npm` and
-`manifest-opam` from the same repository and commit (`opam pin add -n <package> <its git URL>#<commit>` for each).
+`manifest-opam` from the same repository and commit
+(`opam pin add -n <package> git+https://gitlab.com/nomadic-labs/ai-harness/ocaml-manifest.git#81f0dd7` for each; repository:
+https://gitlab.com/nomadic-labs/ai-harness/ocaml-manifest).
 
 ## Build
 
@@ -35,7 +37,7 @@ Resource_template, Prompt, Completion and Mcp_kit_stdio).
 opam switch create . ocaml-base-compiler.5.3.0 --no-install -y   # once
 eval $(opam env --switch=. --set-switch)
 opam pin add -n mcp-kit <its git URL>#<commit>                    # see Install
-opam pin add -n ocaml-manifest <its git URL>#<commit>             # and manifest-core, manifest-cargo,
+opam pin add -n ocaml-manifest git+https://gitlab.com/nomadic-labs/ai-harness/ocaml-manifest.git#81f0dd7  # and manifest-core, manifest-cargo,
                                                                    # manifest-pyproject, manifest-dune,
                                                                    # manifest-go, manifest-npm, manifest-opam
 opam install . --deps-only --with-test
