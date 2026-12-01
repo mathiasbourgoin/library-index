@@ -11,4 +11,5 @@
   unix
   threads.posix
   mcp-kit
-  mcp-kit.stdio))
+  mcp-kit.stdio
+  ocaml-manifest))

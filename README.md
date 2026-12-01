@@ -25,12 +25,19 @@ opam pin add library_index git+https://<this repository>.git#<commit>
 (`opam pin add -n mcp-kit <its git URL>#<commit>`; the code uses Server, Tool with make_with_progress,
 Resource_template, Prompt, Completion and Mcp_kit_stdio).
 
+`ocaml-manifest` (the pure manifest parsers) is not in the opam repository either: pin it and its sibling packages
+`manifest-core`, `manifest-cargo`, `manifest-pyproject`, `manifest-dune`, `manifest-go`, `manifest-npm` and
+`manifest-opam` from the same repository and commit (`opam pin add -n <package> <its git URL>#<commit>` for each).
+
 ## Build
 
 ```bash
 opam switch create . ocaml-base-compiler.5.3.0 --no-install -y   # once
 eval $(opam env --switch=. --set-switch)
 opam pin add -n mcp-kit <its git URL>#<commit>                    # see Install
+opam pin add -n ocaml-manifest <its git URL>#<commit>             # and manifest-core, manifest-cargo,
+                                                                   # manifest-pyproject, manifest-dune,
+                                                                   # manifest-go, manifest-npm, manifest-opam
 opam install . --deps-only --with-test
 dune build && dune runtest
 dune build @fmt                                                    # ocamlformat 0.28.1

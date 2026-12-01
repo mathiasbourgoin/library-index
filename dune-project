@@ -32,4 +32,5 @@
    (>= 1.1.0))
   (mcp-kit
    (= 0.1.0))
+  ocaml-manifest
   (alcotest :with-test)))
