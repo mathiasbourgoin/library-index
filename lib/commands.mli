@@ -34,7 +34,8 @@ type t = {
 (** A command and why it runs. *)
 
 val with_account : string option -> t -> t
-(** [with_account account c] is [c] bound to [account]. *)
+(** [with_account account c] is [c] bound to [account] when it is a [gh] command, and [c]
+    unchanged otherwise (local [git] and any other command never run as an account). *)
 
 val purpose_name : purpose -> string
 (** [purpose_name p] is a short lowercase label (["readme"], ["last-commit"], …) used in

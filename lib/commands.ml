@@ -15,7 +15,10 @@ type purpose =
 
 type t = { purpose : purpose; argv : string array; account : string option }
 
-let with_account account c = { c with account }
+(* Only [gh] commands run as an account: local git and every other command are never
+   bound, so they run exactly as without accounts. *)
+let with_account account c =
+  if Array.length c.argv > 0 && c.argv.(0) = "gh" then { c with account } else c
 
 let purpose_name = function
   | Listing -> "listing"

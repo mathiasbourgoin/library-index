@@ -16,6 +16,10 @@ let describe = function
   | `Other -> "other"
   | `No_token account -> "no token for account " ^ account
 
+let describe_anon = function
+  | `No_token _ -> "no token for the configured account"
+  | f -> describe f
+
 (* Phrases match on word boundaries, so "tls" never matches inside a word and a bare
    "not found" (e.g. "command not found") is not a 404. *)
 let any_of words =
@@ -142,7 +146,9 @@ let status_of ~deadline pid =
   wait ()
 
 (* The child's environment: ours with the [extra] variables set (replacing a variable of
-   the same name). An empty value blanks the variable for the child. *)
+   the same name). An empty value removes the variable from the child's environment. *)
+let non_empty extra = List.filter (fun (_, v) -> v <> "") extra
+
 let environment extra =
   let names = List.map fst extra in
   let kept =
@@ -152,7 +158,7 @@ let environment extra =
         | Some i -> not (List.mem (String.sub kv 0 i) names)
         | None -> true)
   in
-  Array.of_list (kept @ List.map (fun (k, v) -> k ^ "=" ^ v) extra)
+  Array.of_list (kept @ List.map (fun (k, v) -> k ^ "=" ^ v) (non_empty extra))
 
 let spawn ~env argv =
   let out_r, out_w = Unix.pipe ~cloexec:true () in

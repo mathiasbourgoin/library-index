@@ -69,6 +69,15 @@ account = "other-acct"
     "GitHub repositories only";
   parse_error "local repo" "[[repo]]\ntarget = \"/tmp/checkout\"\naccount = \"a\"\n"
     "GitHub repositories only";
+  parse_error "local target even with a github key"
+    "[[repo]]\ntarget = \"/tmp/checkout\"\nkey = \"github:o/r\"\naccount = \"a\"\n"
+    "GitHub repositories only";
+  parse_error "github target, gitlab key"
+    "[[repo]]\n\
+     target = \"https://github.com/o/r\"\n\
+     key = \"gitlab:o/r\"\n\
+     account = \"a\"\n"
+    "GitHub repositories only";
   parse_error "accounts table key" "[accounts]\ngitlab = \"a\"\n" "unknown key 'gitlab'";
   parse_error "accounts type" "[accounts]\ngithub = 3\n" "expected a string";
   (* The logins join the guard's names: they must not appear in published files. *)
@@ -181,7 +190,18 @@ let proc_env () =
   Unix.putenv "LI_TEST_VAR" "ambient";
   Alcotest.(check string) "no override: inherited unchanged" "ambient" (out sh);
   Alcotest.(check string) "override replaces" "v2" (out ~env:[ ("LI_TEST_VAR", "v2") ] sh);
-  Alcotest.(check string) "empty value blanks" "" (out ~env:[ ("LI_TEST_VAR", "") ] sh);
+  let probe = [| "sh"; "-c"; "printf %s \"${LI_TEST_VAR-unset}\"" |] in
+  Alcotest.(check string)
+    "empty value removes the variable" "unset"
+    (out ~env:[ ("LI_TEST_VAR", "") ] probe);
+  Alcotest.(check bool)
+    "enterprise tokens are neutralised too" true
+    (List.for_all
+       (fun v -> List.mem_assoc v Account.token_env)
+       [ "GH_TOKEN"; "GITHUB_TOKEN"; "GH_ENTERPRISE_TOKEN"; "GITHUB_ENTERPRISE_TOKEN" ]);
+  Alcotest.(check string)
+    "anonymous description" "no token for the configured account"
+    (Proc.describe_anon (`No_token "zed"));
   Alcotest.(check string)
     "describe" "no token for account zed"
     (Proc.describe (`No_token "zed"));
@@ -624,6 +644,118 @@ let register_source_account () =
     (contains (Yojson.Safe.to_string o.json) w);
   Alcotest.(check (list string)) "no token on disk" [] (leaks ctx [ w ])
 
+(* ------------------------------------------------------------ local checkouts *)
+
+let local_docs_toml extra =
+  extra
+  ^ {|
+[[repo]]
+target = "https://github.com/solo-dev/tool"
+key = "github:solo-dev/tool"
+|}
+
+(* A bound repository with a real local checkout reads its documents from it, with its git
+   calls untouched: no environment override, no gap. *)
+let local_checkout () =
+  let run label toml =
+    let ctx = ctx_with toml in
+    stub ctx "solo-dev/tool";
+    let dir = Filename.concat (temp_dir ()) "tool" in
+    F.git_checkout dir [ ("README.md", "# tool\n\nLocal copy of the tool.\n") ];
+    Db.run ctx.db
+      "UPDATE repos SET registered = 1, local_paths = ? WHERE key = \
+       'github:solo-dev/tool'"
+      [ Db.text (Yojson.Safe.to_string (`List [ `String dir ])) ];
+    let forge = Fake_forge.create () in
+    Fake_forge.account forge "work-acct" (token "W");
+    Fake_forge.account forge "dflt-acct" (token "D");
+    Fake_forge.account forge "other-acct" (token "O");
+    Fake_forge.json forge "repos/solo-dev/tool" (Fake_forge.gh_repo "solo-dev/tool");
+    let env = F.mixed_env forge in
+    let r =
+      ok_or_fail (Repo_refresh.refresh_one ctx env ~full:true "github:solo-dev/tool")
+    in
+    Alcotest.(check (list string)) (label ^ ": no gap") [] r.gaps;
+    (* The refresh above rewrote the row from the forge; point it at the checkout again
+       (a full refresh does so from the local-root scan) and ingest as it does. *)
+    Db.run ctx.db
+      "UPDATE repos SET registered = 1, local_paths = ? WHERE key = \
+       'github:solo-dev/tool'"
+      [ Db.text (Yojson.Safe.to_string (`List [ `String dir ])) ];
+    let call = Repo_refresh.call env (Repo_refresh.limiter ()) in
+    let docs =
+      Doc_refresh.run ctx.db ~id:ctx.identity ~call ~now:(ctx.now ()) ~full:true
+        ~workers:2 ~file_workers:2 ()
+    in
+    Alcotest.(check (list (triple string string string)))
+      (label ^ ": documents read from the checkout")
+      [ ("README.md", "readme", "local") ]
+      (F.docs ctx "github:solo-dev/tool");
+    Alcotest.(check int) (label ^ ": local") 1 docs.local;
+    Alcotest.(check (list string)) (label ^ ": no docs gap") [] docs.gaps;
+    (* Only gh commands carry an account. *)
+    List.iter
+      (fun ((a : string array), e) ->
+        if a.(0) <> "gh" && e <> [] then
+          Alcotest.failf "%s: %s ran with an environment override" label a.(0))
+      (Fake_forge.calls_with_env forge)
+  in
+  run "repo account" (local_docs_toml "" |> fun t -> t ^ "account = \"other-acct\"\n");
+  run "default" ("[accounts]\ngithub = \"dflt-acct\"\n" ^ local_docs_toml "");
+  run "source label"
+    ("[[source]]\nkind = \"github-user\"\nname = \"solo-dev\"\naccount = \"work-acct\"\n"
+   ^ local_docs_toml "");
+  (* A local-checkout target cannot take an account: register the URL instead. *)
+  let ctx = empty_ctx () in
+  write_config ctx "";
+  let dir = Filename.concat (temp_dir ()) "tool" in
+  F.git_checkout dir [ ("README.md", "# tool\n") ];
+  ignore
+    (Sys.command
+       (Printf.sprintf "git -C %s remote add origin https://github.com/solo-dev/tool.git"
+          (Filename.quote dir)));
+  let forge = Fake_forge.create () in
+  Fake_forge.json forge "repos/solo-dev/tool" (Fake_forge.gh_repo "solo-dev/tool");
+  match
+    Ops.register_repo ctx (F.mixed_env forge)
+      (`Assoc [ ("target", `String dir); ("account", `String "work-acct") ])
+  with
+  | Error e -> Alcotest.(check bool) "checkout + account refused" true (contains e "URL")
+  | Ok _ -> Alcotest.fail "an account on a checkout target was accepted"
+
+(* A campaign repository's gap never carries the login. *)
+let campaign_gap () =
+  let ctx =
+    ctx_with
+      {|[[repo]]
+target = "https://github.com/solo-dev/tool"
+key = "github:solo-dev/tool"
+campaign = true
+account = "ghost-acct"
+|}
+  in
+  stub ctx "solo-dev/tool";
+  let forge = Fake_forge.create () in
+  let s =
+    ok_or_fail
+      (Refresh.run ctx (Fake_forge.env forge) ~dev_root:(Some Fake_forge.no_dev_root)
+         ~full:false)
+  in
+  let shown = String.concat "\n" s.gaps in
+  Alcotest.(check bool)
+    "gap present, generic" true
+    (contains shown "a campaign repository"
+    && contains shown "no token for the configured account");
+  Alcotest.(check bool) "login absent from the gaps" false (contains shown "ghost-acct");
+  Alcotest.(check (list string))
+    "login absent from every stored file" []
+    (List.filter
+       (fun p -> not (Filename.check_suffix p Config.file_name))
+       (leaks ctx [ "ghost-acct" ]));
+  (* No account anywhere: no lookup of any kind (nothing to bind). *)
+  Alcotest.(check bool) "binds" true (Identity.binds_accounts ctx.identity);
+  Alcotest.(check bool) "binds nothing" false (Identity.binds_accounts Identity.empty)
+
 let () =
   run "accounts"
     [
@@ -637,6 +769,11 @@ let () =
           Alcotest.test_case "no account: unchanged" `Quick no_account_unchanged;
           Alcotest.test_case "per-forge default" `Quick default_account;
           Alcotest.test_case "missing token: gap, no fallback" `Quick missing_token;
+        ] );
+      ( "local",
+        [
+          Alcotest.test_case "local checkout of a bound repo" `Quick local_checkout;
+          Alcotest.test_case "campaign gap hides the login" `Quick campaign_gap;
         ] );
       ( "register",
         [

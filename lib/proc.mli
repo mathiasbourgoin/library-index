@@ -17,8 +17,8 @@ type failure =
 type runner =
   ?env:(string * string) list -> timeout:float -> string array -> (string, failure) result
 (** A command runner: [run ?env ~timeout argv] is the command's stdout on exit status 0,
-    else its classified failure. [env] sets (or, with an empty value, blanks) variables in
-    the child's environment only; this is the one way a forge token reaches a command,
+    else its classified failure. [env] sets (or, with an empty value, removes) variables
+    in the child's environment only; this is the one way a forge token reaches a command,
     never the command line. Refresh code takes a runner as a parameter so that tests
     inject a fake one with canned output (no network, no subprocess). *)
 
@@ -28,6 +28,11 @@ val default_timeout : float
 val describe : failure -> string
 (** [describe f] is ["auth"], ["not-found"], ["rate-limit"], ["network"], ["other"] or
     ["no token for account <login>"]. *)
+
+val describe_anon : failure -> string
+(** [describe_anon f] is {!describe} without the account login of a [`No_token]
+    (["no token for the configured account"]): for a gap that names a campaign repository
+    only generically. *)
 
 val classify_failure : string -> failure
 (** [classify_failure stderr] maps gh/glab/git error text to a class: rate-limit

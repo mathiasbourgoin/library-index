@@ -19,5 +19,6 @@ val token_argv : string -> string array
 (** [token_argv login] is [gh auth token --user login]. [login] must be {!valid}. *)
 
 val token_env : (string * string) list
-(** Environment overrides for the token command itself: [GH_TOKEN] and [GITHUB_TOKEN]
-    blanked, so that an ambient token cannot answer in place of the account's. *)
+(** Environment overrides for the token command itself: [GH_TOKEN], [GITHUB_TOKEN],
+    [GH_ENTERPRISE_TOKEN] and [GITHUB_ENTERPRISE_TOKEN] removed ({!Proc.run}: an empty
+    value unsets), so that an ambient token cannot answer in place of the account's. *)

@@ -72,9 +72,7 @@ let call env lim (c : Commands.t) =
     let result =
       match c.account with
       | None -> env.run ~timeout c.argv
-      | Some a when prog <> "gh" ->
-          ignore a;
-          Error `Other
+      | Some _ when prog <> "gh" -> env.run ~timeout c.argv
       | Some a -> (
           match token env lim a with
           | None -> Error (`No_token a)
@@ -214,7 +212,8 @@ let gap_lines r =
   List.map
     (fun (p, f) ->
       Printf.sprintf "%s: %s failed (%s); previous data kept" (gap_name r)
-        (Commands.purpose_name p) (Proc.describe f))
+        (Commands.purpose_name p)
+        ((if r.campaign then Proc.describe_anon else Proc.describe) f))
     r.outcome.failures
 
 (* ------------------------------------------------------------ refresh --repo *)
@@ -350,7 +349,9 @@ let refresh_one (ctx : Ctx.t) env ?deadline ?(progress = fun _ _ -> ()) ~full id
       | Error f ->
           let gap =
             Printf.sprintf "%s: metadata failed (%s); nothing written" r.key
-              (Proc.describe f)
+              ((if Jsonx.get "campaign" row = `Bool true then Proc.describe_anon
+                else Proc.describe)
+                 f)
           in
           Ok (report ~key:r.key ~gaps:[ gap ] ~warnings [])
       | Ok (listed, readme_url) ->

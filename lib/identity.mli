@@ -113,6 +113,10 @@ val is_registered_campaign : t -> string -> bool
     (the ambient account, the environment unchanged). GitLab and local rows never have an
     account. *)
 
+val binds_accounts : t -> bool
+(** [binds_accounts t] is [true] when any account is configured anywhere (the default, a
+    source or a registration); when [false] no read is ever bound. *)
+
 val account_of_label : t -> string -> string option
 (** [account_of_label t label] is the account of the source whose row label is [label]
     ([gh-org:<name>] and [gh-collab:<name>] are matched ignoring case), else [None]. This

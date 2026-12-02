@@ -32,5 +32,12 @@ let check s =
 
 let token_argv account = [| "gh"; "auth"; "token"; "--user"; account |]
 
-(* [gh auth token] returns GH_TOKEN verbatim when it is set, whatever [--user] says. *)
-let token_env = [ ("GH_TOKEN", ""); ("GITHUB_TOKEN", "") ]
+(* An empty value removes the variable from the child's environment ({!Proc.run}).
+   [gh auth token] returns GH_TOKEN verbatim when it is set, whatever [--user] says. *)
+let token_env =
+  [
+    ("GH_TOKEN", "");
+    ("GITHUB_TOKEN", "");
+    ("GH_ENTERPRISE_TOKEN", "");
+    ("GITHUB_ENTERPRISE_TOKEN", "");
+  ]

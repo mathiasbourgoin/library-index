@@ -42,7 +42,8 @@ let missing_entries db ~id ~call ~listed =
                 ( entries,
                   Printf.sprintf
                     "%s: registered repository metadata failed (%s); previous data kept"
-                    name (Proc.describe f)
+                    name
+                    ((if name <> key then Proc.describe_anon else Proc.describe) f)
                   :: gaps )))
     ([], []) (keys id)
   |> fun (e, g) -> (List.rev e, List.rev g)

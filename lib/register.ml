@@ -263,6 +263,14 @@ let register_locked (ctx : Ctx.t) env ~progress ?deadline (a : repo_args) =
     else Ok ()
   in
   let entry = merged ~existing t a in
+  (* The entry's target would become the checkout path, which an account refuses. *)
+  let* () =
+    if entry.account <> None && t.local_dir <> None then
+      Error
+        "an account needs a GitHub URL target: register the URL, not a checkout (nothing \
+         registered)"
+    else Ok ()
+  in
   (* The probe of a new repository reads it as its account too: the entry's, else its
      source's or the default. *)
   let probe_account =

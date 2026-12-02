@@ -195,6 +195,10 @@ let is_registered_campaign t key =
 
 (* ------------------------------------------------------------ accounts *)
 
+let binds_accounts t =
+  t.gh_default_account <> None || t.source_accounts <> []
+  || List.exists (fun r -> r.account <> None) t.registrations
+
 let account_of_label t label = List.assoc_opt (lower label) t.source_accounts
 
 let account_for_key t key =

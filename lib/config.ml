@@ -378,14 +378,14 @@ let repo_of path v =
   let* deep = field path t "deep" bool false in
   let* account = field path t "account" (some account_of) None in
   let* () =
-    let forge s = Option.bind (Remote.norm_remote s) (fun k -> Some k) in
-    let hosts =
-      List.filter_map
-        (fun k ->
-          Option.map (fun k -> String.length k >= 7 && String.sub k 0 7 = "github:") k)
-        [ key; forge target ]
+    let github k = String.starts_with ~prefix:"github:" (String.lowercase_ascii k) in
+    (* The target must itself be a GitHub URL (a local path is refused even when its
+       [key] says github:...), and so must the key when there is one. *)
+    let ok =
+      (match Remote.norm_remote target with Some k -> github k | None -> false)
+      && match key with Some k -> github k | None -> true
     in
-    if account <> None && (hosts = [] || List.mem false hosts) then
+    if account <> None && not ok then
       Error (path ^ ": 'account' is supported on GitHub repositories only")
     else Ok ()
   in
