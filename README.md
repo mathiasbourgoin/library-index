@@ -215,7 +215,7 @@ rules` (`rules`: the library's usage conventions, shown first by `query-docs`).
 Lightweight source scanning, no build and no toolchain. A language is detected by its manifest (`dune-project` /
 `*.opam`, `package.json` / `tsconfig.json`, `Cargo.toml`, `go.mod`, `pyproject.toml` / `setup.py`) or the
 repository's primary language. `vendor/`, `node_modules/`, `_build/`, `_opam/`, `target/`, `dist/`, `build/`,
-test directories, `examples/` and generated files are skipped, and so are virtual environments and caches (`.venv`,
+test directories, `examples/`, `example/` and generated files are skipped, and so are virtual environments and caches (`.venv`,
 `venv`, `site-packages`, `__pycache__`, `.tox`, `.cache`, `.stack-work`, `dist-newstyle`, …), vendored dependencies
 (`third_party`, `third-party`, `thirdparty`, `3rdparty`, `deps`), tool directories (`.hg`, `.svn`, `.idea`, `.vscode`,
 `.claude`) and `fixtures`, at any depth (see `Api_item.skipped_dirs`; no blanket dot-directory rule, no user override).

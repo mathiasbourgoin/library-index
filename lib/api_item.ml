@@ -47,6 +47,7 @@ let skipped_dirs =
     "__tests__";
     "testdata";
     "examples";
+    "example";
     ".git";
     ".venv";
     "venv";

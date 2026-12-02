@@ -753,6 +753,8 @@ let exclusions_segments () =
       "deps/opam-overlay/README.md";
       "a/fixtures/b/dune";
       "a/.claude/x/dune";
+      "example/demo/dune";
+      "lib/Example/README.md";
     ];
   Alcotest.(check bool)
     "the file name itself is not a segment" false (Api_item.skipped "lib/deps");
