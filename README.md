@@ -236,6 +236,26 @@ rules` (`rules`: the library's usage conventions, shown first by `query-docs`).
   stderr) says `<key>: N manifests not read (cap M)`. From the forge, each non-root manifest is one call outside the
   60-fetch budget, made only when the repository is due; a read failure other than "not found" is a gap, the run is
   not complete and no document of that repository is removed in that run (it is retried on the next one).
+- Forge tree listing, a page at a time. The GitLab tree (`repository/tree?recursive=true`) of a large repository
+  has hundreds of pages (tezos/tezos: 32,000 entries, 320 pages of 100), so it is read one page per call, each under
+  the usual 30 s command timeout, with **keyset pagination** (`pagination=keyset`, the cursor is the `page_token` of
+  the `Link: rel="next"` header; GitLab recommends keyset for large collections and supports it on this endpoint
+  since 17.1; offset `X-Next-Page` is followed instead for a server that ignores keyset). Calls are sequential
+  (about one page per second), so a repository costs one request per 100 entries out of GitLab.com's
+  authenticated-API budget (2,000 per minute, 100 per minute for a Free user from the tier limits of October 2026;
+  windows of 1 min and 1 h, `RateLimit-Remaining` / `RateLimit-Reset` / `Retry-After` headers). When a response
+  reports 3 requests or fewer remaining, the next page waits for `RateLimit-Reset`. A page that times out or fails
+  with a server error is retried twice (1 s, then 2 s); a rate limit (HTTP 429) is never retried (the program is
+  stopped for the rest of the run, as for any call). The listing has a budget per repository: 1,000 pages
+  (100,000 entries) and 600 s. GitHub's recursive tree (`git/trees/<branch>?recursive=1`) is one call, truncated by
+  GitHub at 100,000 entries or 7 MB (`truncated: true`). A listing that stops early (a page failed, the budget, a
+  rate limit, GitHub's truncation) is a **partial listing**: the documents of the entries read are still fetched
+  and stored, but nothing stored is removed (documents, scanned files, manifests, aliases, packages), the run is
+  not complete (the repository is retried at the next refresh) and the gap reads
+  `<key>: docs tree listing incomplete after N pages (<reason>); previous documents kept`, with reason
+  `network`, `rate-limit`, `other`, `page budget of N reached`, `time budget of N s reached`,
+  `rate limit window not reopened within the time budget`, or `truncated by GitHub: more than 100,000 entries or
+  7 MB`. A small repository is one call and unchanged.
 - Never read, as documents, manifests or API files: a directory with a `pyvenv.cfg` (a committed virtual
   environment, whatever its name; a root-level `pyvenv.cfg` is ignored), nor the directory segments listed under
   *API extractors* below.

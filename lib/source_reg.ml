@@ -220,7 +220,7 @@ let docs (ctx : Ctx.t) env ~call ?deadline keys =
       else
         Some
           (Doc_refresh.run ctx.db ~call ~now:(ctx.now ()) ~full:false ~workers:1
-             ~file_workers:env.Repo_refresh.workers ~key ()))
+             ~file_workers:env.Repo_refresh.workers ~sleep:env.Repo_refresh.sleep ~key ()))
     (List.sort compare keys)
 
 let result ~(src : Config.source) ~outcome ~listed ~tl ~docs ~gaps : outcome =

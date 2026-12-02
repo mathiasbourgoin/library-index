@@ -150,9 +150,11 @@ let write_one db ~now c (r : Doc_fetch.result) =
         Ok ()))
 
 let gap_of (r : Doc_fetch.result) =
-  match r.failures with
-  | [] -> None
-  | (p, f) :: _ ->
+  match (r.tree_gap, r.failures) with
+  | Some m, _ ->
+      Some (Printf.sprintf "%s: docs %s; previous documents kept" r.target.key m)
+  | None, [] -> None
+  | None, (p, f) :: _ ->
       Some
         (Printf.sprintf "%s: docs %s failed (%s); previous documents kept" r.target.key
            (Commands.purpose_name p) (Proc.describe f))
@@ -177,7 +179,7 @@ let record db ~now c (r : Doc_fetch.result) =
           e
         :: c.gaps
 
-let run db ~call ~now ~full ~workers ~file_workers ?key () =
+let run db ~call ~now ~full ~workers ~file_workers ?sleep ?tree_budget ?key () =
   let now = Ctx.rfc3339 now in
   let c =
     {
@@ -207,7 +209,8 @@ let run db ~call ~now ~full ~workers ~file_workers ?key () =
         c.gaps <- Printf.sprintf "docs listing failed (%s)" e :: c.gaps;
         []
   in
-  Pool.run ~workers targets (Doc_fetch.run ~call ~full ~workers:file_workers) (function
+  Pool.run ~workers targets
+    (Doc_fetch.run ?sleep ?tree_budget ~call ~full ~workers:file_workers) (function
     | Ok r -> record db ~now c r
     | Error _ -> c.gaps <- "a document fetch failed (internal error)" :: c.gaps);
   {
