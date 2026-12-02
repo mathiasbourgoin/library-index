@@ -90,10 +90,12 @@ default the data directory) reads `curated.json` and `whitehat_tools.json` in on
   `contributes_column`, `whitehat_where`, `fixed_gaps`.
 - `[[source]]`: `kind` = `github-user | github-org | github-affiliation | github-collab | github-memberships |
   github-search | gitlab-user | gitlab-group | local-root`, `name`, and the flags `own`, `probe`,
-  `include_subgroups`, `confidential` (`generic | exclude-from-page | none`) and `campaign_prefix`.
+  `include_subgroups`, `confidential` (`generic | exclude-from-page | none`), `campaign_prefix` and `account`
+  (GitHub kinds only, see [Accounts](#accounts)).
 - `[[repo]]`: single repositories, written by `register` (see [Registration](#registering-libraries)):
   `target` (URL or local path), `key`, `ownership` (`own | participant | external`), `confidential`,
-  `campaign`, `deep`.
+  `campaign`, `deep`, `account` (GitHub repositories only).
+- `[accounts]`: `github`, the default account of the GitHub reads no source or repository binds to one.
 - `[classify]`: `mirror_name_regex`, `mirror_exempt_owners`, `major_contributor_owners` and
   `major_contributor_min_prs`, `org_member_owners`, `main_author_owners` and `main_author_min`, `derived_domains`,
   `campaign_owner_prefixes`, `campaign_exempt_names`, `domains` (the closed domain vocabulary).
@@ -298,8 +300,8 @@ Run `library-index mcp` (stdio). It offers these tools:
 | `record_usage` | `repo, consumer, note?` | appends usage, adds the consumer, re-exports `curated.json` |
 | `annotate` | `repo, fields` | sets or clears curated fields (`null` clears), re-exports |
 | `refresh` | `repo, full?` | refreshes one repository and its documents (45 s deadline); a partial refresh is `isError` naming the classified gaps. The full refresh is CLI-only |
-| `register-repo` | `target, ownership?, confidential?, campaign?, domain?, notes?, rules?, deep?` | registers (or updates) a repository and fetches it at once; the entry plus `registered: created\|updated` and the `fetch` report |
-| `register-source` | `kind, name?, host?, own?, probe?, include_subgroups?, confidential?, campaign_prefix?` | registers (or updates) a source, lists it and fetches its repositories; `{source, repos_added, repos_updated, gaps}` |
+| `register-repo` | `target, ownership?, confidential?, campaign?, domain?, notes?, rules?, deep?, account?` | registers (or updates) a repository and fetches it at once; the entry plus `registered: created\|updated` and the `fetch` report |
+| `register-source` | `kind, name?, host?, own?, probe?, include_subgroups?, confidential?, campaign_prefix?, account?` | registers (or updates) a source, lists it and fetches its repositories; `{source, repos_added, repos_updated, gaps}` |
 | `unregister-repo` | `target` | removes the registration; `{key, row: deleted\|kept\|absent}` |
 | `unregister-source` | `kind, name?` | removes the source; `{source, repos_removed, repos_kept}` |
 | `list-sources` | — | the configured sources and registered repositories |
@@ -324,6 +326,45 @@ database: library-index never calls any service other than `gh` / `glab`. When a
 `resolve-library-id` returns no candidate and a hint pointing at context7; the agent decides.
 
 README, document and description text is untrusted repository content. The server says so in its instructions.
+
+### Accounts
+
+`gh api` runs as the active `gh` account, so a private repository only another account can see fails with
+`not-found`. Bind such repositories to the account that sees them:
+
+```toml
+[accounts]
+github = "main-login"            # optional default for every GitHub read bound to nothing else
+
+[[source]]
+kind = "github-org"
+name = "acme-private"
+account = "work-login"           # the org's listing, and every repository it lists, run as work-login
+
+[[repo]]
+target = "https://github.com/someone/tool"
+account = "other-login"          # overrides the account of the source that lists it
+```
+
+- `library-index register <url> --account LOGIN` and `register-source <kind> <name> --account LOGIN` (MCP:
+  the `account` argument of `register-repo` / `register-source`) write the field. `account` is optional everywhere:
+  absent, a read uses the first of the repository's `account`, the account of the source that listed it (the first
+  in file order if several did), `[accounts].github`, else nothing, and then the active `gh` account is used with
+  the environment untouched, exactly as before accounts existed. To remove an account, edit `sources.toml`.
+- The value is a login name (letters, digits, `-`, `_`, at most 39 characters); anything token-shaped is refused,
+  and the value is never echoed in the refusal.
+- The token is obtained when needed with `gh auth token --user <login>`, kept in memory for the length of one run
+  (one `gh auth token` per account) and given only to the environment (`GH_TOKEN`) of the `gh` process that
+  needs it. It is never put on a command line, written to `sources.toml`, the database or the exports, or shown
+  in a gap, a log, a CLI or MCP result. Only the login is stored.
+- If the token of an account cannot be obtained (not logged in with `gh auth login`), the calls of that account
+  fail as the gap `<what> failed (no token for account <login>)`; no other account is tried, and the other
+  accounts' repositories are read as usual. A rate limit on one `gh` call still pauses every later `gh` call of
+  the run.
+- GitLab is not supported: `glab` has a single token per host and no per-user token command, so `account` on a
+  GitLab, local or `local-root` entry is refused. Use `glab auth login` for the account you need.
+- Confidentiality is unchanged: campaign repositories are still described generically, with no README or
+  documents, whichever account reads them. The logins join the names `test/test_guard.ml` keeps out of the tree.
 
 ### Registering libraries
 
@@ -381,7 +422,8 @@ unchanged.
 
 ## Confidentiality
 
-- Never store or print tokens. gh and glab authenticate themselves, and subprocess stderr and env are never echoed.
+- Never store or print tokens. gh and glab authenticate themselves, and subprocess stderr and env are never echoed. An
+  account binding stores a login only; its token lives in memory for one run and in one `gh` process's environment.
 - Whitehat tools are described generically: campaign names are allowed, not targets' internals, findings or exploit
   details.
 - Nothing secret goes into the rendered views.

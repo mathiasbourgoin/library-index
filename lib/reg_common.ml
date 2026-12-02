@@ -14,6 +14,16 @@ let parse_kind s =
   | Some k -> Ok k
   | None -> Error (Vocab.invalid_value ~what:"kind" s (List.map fst Config.kind_names))
 
+(* The optional [account] argument: a login (never a credential), GitHub sources only. *)
+let account o kind =
+  let* a = Args.opt_string o "account" in
+  match a with
+  | None -> Ok None
+  | Some a when not (List.mem kind Config.github_kinds) ->
+      ignore a;
+      Error "account is supported on GitHub sources only (glab keeps one token per host)"
+  | Some a -> Result.map Option.some (Account.check a)
+
 let config_path (ctx : Ctx.t) = Filename.concat ctx.data_dir Config.file_name
 
 let edit_config (ctx : Ctx.t) table ~pred ~block =
@@ -48,4 +58,5 @@ let source_json (s : Config.source) =
          ("include_subgroups", `Bool s.include_subgroups);
          ("confidential", `String (Config.confidential_name s.confidential));
          ("campaign_prefix", `Bool s.campaign_prefix);
+         ("account", Jsonx.of_string_opt s.account);
        ])

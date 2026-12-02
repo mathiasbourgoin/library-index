@@ -92,7 +92,8 @@ let render_repo (r : Config.repo) =
     @ [ line "confidential" (quote (Config.confidential_name r.confidential)) ]
     @ (if r.campaign then [ line "campaign" "true" ] else [])
     @ (if r.campaign_prefix then [ line "campaign_prefix" "true" ] else [])
-    @ if r.deep then [ line "deep" "true" ] else [])
+    @ (if r.deep then [ line "deep" "true" ] else [])
+    @ Option.to_list (Option.map (fun a -> line "account" (quote a)) r.account))
 
 let render_source (s : Config.source) =
   String.concat "\n"
@@ -102,7 +103,8 @@ let render_source (s : Config.source) =
     @ [ line "own" (bool s.own); line "probe" (bool s.probe) ]
     @ (if s.include_subgroups then [] else [ line "include_subgroups" "false" ])
     @ [ line "confidential" (quote (Config.confidential_name s.confidential)) ]
-    @ if s.campaign_prefix then [ line "campaign_prefix" "true" ] else [])
+    @ (if s.campaign_prefix then [ line "campaign_prefix" "true" ] else [])
+    @ Option.to_list (Option.map (fun a -> line "account" (quote a)) s.account))
 
 (* ------------------------------------------------------------ matching *)
 

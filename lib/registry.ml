@@ -32,7 +32,7 @@ let missing_entries db ~id ~call ~listed =
         match Import_raw.row_of_db db key with
         | None -> (entries, gaps)
         | Some stored -> (
-            match Repo_refresh.current_metadata ~call stored with
+            match Repo_refresh.current_metadata ~id ~call stored with
             | Ok (row, readme_url) ->
                 ( { Sources.row = Jsonx.set "sources" (`List []) row; readme_url }
                   :: entries,

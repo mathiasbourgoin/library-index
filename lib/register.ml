@@ -23,12 +23,21 @@ type repo_args = {
   confidential : Config.confidential option;
   campaign : bool option;
   deep : bool option;
+  account : string option;
   curated : (string * Yojson.Safe.t) list;
 }
 
 let repo_keys =
   [
-    "target"; "ownership"; "confidential"; "campaign"; "domain"; "notes"; "rules"; "deep";
+    "target";
+    "ownership";
+    "confidential";
+    "campaign";
+    "domain";
+    "notes";
+    "rules";
+    "deep";
+    "account";
   ]
 
 let repo_args (ctx : Ctx.t) args =
@@ -40,6 +49,12 @@ let repo_args (ctx : Ctx.t) args =
   let* confidential = closed "confidential" Config.confidential_names confidential in
   let* campaign = Args.opt_bool o "campaign" in
   let* deep = Args.opt_bool o "deep" in
+  let* account = Args.opt_string o "account" in
+  let* account =
+    Option.fold ~none:(Ok None)
+      ~some:(fun a -> Result.map Option.some (Account.check a))
+      account
+  in
   let* domain = Args.opt_string o "domain" in
   let* () =
     match domain with
@@ -54,7 +69,7 @@ let repo_args (ctx : Ctx.t) args =
       (fun (k, v) -> Option.map (fun s -> (k, `String s)) v)
       [ ("domain", domain); ("notes", notes); ("rules", rules) ]
   in
-  Ok { target; ownership; confidential; campaign; deep; curated }
+  Ok { target; ownership; confidential; campaign; deep; account; curated }
 
 let same_repo (t : Target.t) (r : Config.repo) =
   (match r.key with Some k -> Key.normalize k = t.key | None -> false)
@@ -75,6 +90,7 @@ let merged ~existing (t : Target.t) (a : repo_args) : Config.repo =
           campaign = false;
           campaign_prefix = false;
           deep = false;
+          account = None;
         }
   in
   {
@@ -85,6 +101,7 @@ let merged ~existing (t : Target.t) (a : repo_args) : Config.repo =
     confidential = Option.value a.confidential ~default:base.confidential;
     campaign = Option.value a.campaign ~default:base.campaign;
     deep = Option.value a.deep ~default:base.deep;
+    account = (match a.account with Some x -> Some x | None -> base.account);
   }
 
 let row_exists db key =
@@ -98,7 +115,7 @@ let probe ~call (t : Target.t) =
     if t.host = "github" then Commands.gh (Commands.gh_repo_path t.full_name)
     else Commands.glab (Commands.gl_project_path ~id:None ~full_name:t.full_name)
   in
-  match call { Commands.purpose = Metadata; argv } with
+  match call { Commands.purpose = Metadata; account = None; argv } with
   | Error `Not_found ->
       Error (sprintf "repository not found: %s (nothing registered)" (Redact.text t.key))
   | _ -> Ok ()
@@ -117,7 +134,14 @@ let opt_int = function Some n -> Db.int n | None -> Sqlite3.Data.NULL
 let local_language ~call (t : Target.t) =
   match (t.host, t.local_dir) with
   | "local", Some dir -> (
-      match call { Commands.purpose = Local_git; argv = Commands.git_ls_files dir } with
+      match
+        call
+          {
+            Commands.purpose = Local_git;
+            account = None;
+            argv = Commands.git_ls_files dir;
+          }
+      with
       | Ok out ->
           Classify.language_of_files
             (List.filter (( <> ) "") (String.split_on_char '\n' out))
@@ -234,9 +258,22 @@ let register_locked (ctx : Ctx.t) env ~progress ?deadline (a : repo_args) =
   let* () = Local_keys.check local in
   let existing = List.find_opt (same_repo t) ctx.config.repos in
   let* () =
-    if row_exists ctx.db t.key || t.host = "local" then Ok () else probe ~call t
+    if a.account <> None && t.host <> "github" then
+      Error "account is supported on GitHub repositories only (nothing registered)"
+    else Ok ()
   in
   let entry = merged ~existing t a in
+  (* The probe of a new repository reads it as its account too: the entry's, else its
+     source's or the default. *)
+  let probe_account =
+    match entry.account with
+    | Some _ as a -> a
+    | None -> Identity.account_for_key ctx.identity t.key
+  in
+  let* () =
+    if row_exists ctx.db t.key || t.host = "local" then Ok ()
+    else probe ~call:(fun c -> call (Commands.with_account probe_account c)) t
+  in
   let* outcome =
     edit_config ctx Repo
       ~pred:(function `Repo r -> same_repo t r | `Source _ -> false)
@@ -295,6 +332,7 @@ let repo_json db (r : Config.repo) =
       ("confidential", `String (Config.confidential_name r.confidential));
       ("campaign", `Bool r.campaign);
       ("deep", `Bool r.deep);
+      ("account", Jsonx.of_string_opt r.account);
       ("indexed", `Bool (match key with Some k -> indexed db k | None -> false));
     ]
 

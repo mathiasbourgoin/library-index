@@ -23,8 +23,18 @@ type purpose =
   | Doc_tree  (** A repository tree listing for document selection (FR-082). *)
   | Doc_file  (** One document's raw content (FR-082). *)
 
-type t = { purpose : purpose; argv : string array }
+type t = {
+  purpose : purpose;
+  argv : string array;
+  account : string option;
+      (** The forge account (a login) the command must run as: its token is obtained at
+          run time and given to this command's process alone. [None]: the ambient account,
+          the environment unchanged. Only [gh] commands carry one. *)
+}
 (** A command and why it runs. *)
+
+val with_account : string option -> t -> t
+(** [with_account account c] is [c] bound to [account]. *)
 
 val purpose_name : purpose -> string
 (** [purpose_name p] is a short lowercase label (["readme"], ["last-commit"], …) used in

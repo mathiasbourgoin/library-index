@@ -6,6 +6,7 @@ type registration = {
   campaign : bool;
   exclude_from_page : bool;
   deep : bool;
+  account : string option;
 }
 
 type t = {
@@ -34,6 +35,8 @@ type t = {
   domains : string list;
   registrations : registration list;
   confidential_roots : string list;
+  gh_default_account : string option;
+  source_accounts : (string * string) list;
 }
 
 let lower = String.lowercase_ascii
@@ -72,9 +75,28 @@ let registrations (c : Config.t) =
             campaign = r.campaign || r.campaign_prefix || r.confidential = Config.Generic;
             exclude_from_page = r.confidential = Config.Exclude_from_page;
             deep = r.deep;
+            account = r.account;
           })
         (registration_key r))
     c.repos
+
+(* The label a source's rows carry in their [sources] member ({!Sources.labels}), with
+   the name appended for the collaborator kind, whose label is otherwise shared. *)
+let account_label (s : Config.source) =
+  match s.kind with
+  | Github_user -> Some "gh-user"
+  | Github_affiliation -> Some "gh-affiliation"
+  | Github_org -> Some (lower ("gh-org:" ^ s.name))
+  | Github_collab -> Some (lower ("gh-collab:" ^ s.name))
+  | Github_memberships -> Some "gh-memberships"
+  | Github_search -> Some "gh-participation"
+  | _ -> None
+
+let source_accounts (c : Config.t) =
+  List.filter_map
+    (fun (s : Config.source) ->
+      match (account_label s, s.account) with Some l, Some a -> Some (l, a) | _ -> None)
+    c.sources
 
 let of_config (c : Config.t) =
   let of_kind k = List.filter (fun (s : Config.source) -> s.kind = k) c.sources in
@@ -127,6 +149,8 @@ let of_config (c : Config.t) =
           then Some s.name
           else None)
         c.sources;
+    gh_default_account = c.accounts.github;
+    source_accounts = source_accounts c;
   }
 
 let empty = of_config Config.empty
@@ -168,3 +192,42 @@ let is_registered t key = registration t key <> None
 
 let is_registered_campaign t key =
   match registration t key with Some r -> r.campaign | None -> false
+
+(* ------------------------------------------------------------ accounts *)
+
+let account_of_label t label = List.assoc_opt (lower label) t.source_accounts
+
+let account_for_key t key =
+  match Key.normalize key with
+  | k when String.starts_with ~prefix:"github:" k -> (
+      match registration t k with
+      | Some { account = Some a; _ } -> Some a
+      | _ -> t.gh_default_account)
+  | _ -> None
+
+let labels_of row =
+  match Jsonx.get "sources" row with
+  | `List l -> List.filter_map (function `String s -> Some s | _ -> None) l
+  | `String s -> (
+      match Jsonx.parse s with
+      | Some (`List l) -> List.filter_map (function `String s -> Some s | _ -> None) l
+      | _ -> [])
+  | _ -> []
+
+let account_for_row t row =
+  if Jsonx.str "host" row <> Some "github" then None
+  else
+    let key = Option.value (Jsonx.str "key" row) ~default:"" in
+    let owner = lower (Option.value (Jsonx.str "owner" row) ~default:"") in
+    match registration t key with
+    | Some { account = Some a; _ } -> Some a
+    | _ -> (
+        let labels =
+          List.concat_map
+            (fun l -> if l = "gh-collab" then [ "gh-collab:" ^ owner ] else [ l ])
+            (List.map lower (labels_of row))
+        in
+        (* Source order of the file decides between two sources that list the row. *)
+        match List.find_opt (fun (l, _) -> List.mem l labels) t.source_accounts with
+        | Some (_, a) -> Some a
+        | None -> t.gh_default_account)

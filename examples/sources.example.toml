@@ -108,3 +108,10 @@ campaign_exempt_names = ["shared-tools", "playbook"]
 # confidential = "none"                 # generic | exclude-from-page | none
 # campaign = false
 # deep = false
+# account = "example-login"             # read as this gh account (GitHub only), see README
+
+# Optional: read private repositories with the right gh account. A GitHub [[source]] or
+# [[repo]] entry may carry `account = "<login>"`; this table is the default for every
+# GitHub read that no source or repository binds to an account. Absent: the active account.
+# [accounts]
+# github = "example-login"

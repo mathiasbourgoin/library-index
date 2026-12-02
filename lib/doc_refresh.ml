@@ -177,7 +177,7 @@ let record db ~now c (r : Doc_fetch.result) =
           e
         :: c.gaps
 
-let run db ~call ~now ~full ~workers ~file_workers ?key () =
+let run db ?(id = Identity.empty) ~call ~now ~full ~workers ~file_workers ?key () =
   let now = Ctx.rfc3339 now in
   let c =
     {
@@ -207,7 +207,23 @@ let run db ~call ~now ~full ~workers ~file_workers ?key () =
         c.gaps <- Printf.sprintf "docs listing failed (%s)" e :: c.gaps;
         []
   in
-  Pool.run ~workers targets (Doc_fetch.run ~call ~full ~workers:file_workers) (function
+  (* Each repository's documents are read as its account (spec: forge accounts); the rows
+     are read here, in the calling thread, before the workers start. *)
+  let jobs =
+    List.map
+      (fun (t : Doc_fetch.target) ->
+        let account =
+          Option.bind (Import_raw.row_of_db db t.key) (Identity.account_for_row id)
+        in
+        (t, account))
+      targets
+  in
+  let job ((t : Doc_fetch.target), account) =
+    Doc_fetch.run
+      ~call:(fun c -> call (Commands.with_account account c))
+      ~full ~workers:file_workers t
+  in
+  Pool.run ~workers jobs job (function
     | Ok r -> record db ~now c r
     | Error _ -> c.gaps <- "a document fetch failed (internal error)" :: c.gaps);
   {

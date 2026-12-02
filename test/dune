@@ -23,6 +23,7 @@
   test_libid
   test_mcp_modern
   test_config
+  test_accounts
   test_register
   test_prefill
   test_extract
@@ -52,6 +53,7 @@
   test_libid
   test_mcp_modern
   test_config
+  test_accounts
   test_register
   test_prefill
   test_extract

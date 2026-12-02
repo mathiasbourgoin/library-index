@@ -13,7 +13,9 @@ type purpose =
   | Doc_tree
   | Doc_file
 
-type t = { purpose : purpose; argv : string array }
+type t = { purpose : purpose; argv : string array; account : string option }
+
+let with_account account c = { c with account }
 
 let purpose_name = function
   | Listing -> "listing"
@@ -165,7 +167,7 @@ let gh_contrib_target ~(id : Identity.t) r =
   || collab
 
 let gl_contrib_target r = r.gl_contributed || r.mrs > 0 || List.mem "gl-user" r.sources
-let cmd purpose argv = { purpose; argv }
+let cmd purpose argv = { purpose; argv; account = None }
 let gl_project r = gl_project_path ~id:r.gl_id ~full_name:r.full_name
 
 let metadata_plan ~id r (d : Decision.t) =

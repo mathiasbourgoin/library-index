@@ -13,7 +13,7 @@ type checkout = {
 }
 
 let git_out ~call argv =
-  match call { Commands.purpose = Local_git; argv } with
+  match call { Commands.purpose = Local_git; account = None; argv } with
   | Ok s -> String.trim s
   | Error _ -> ""
 
@@ -83,7 +83,9 @@ let config_remotes text =
 (* [git remote -v], else the checkout's config file read directly (git refuses some
    checkouts, e.g. another user's: safe.directory); [None] when neither is readable. *)
 let read_remotes ~call dir =
-  match call { Commands.purpose = Local_git; argv = Commands.git_remotes dir } with
+  match
+    call { Commands.purpose = Local_git; account = None; argv = Commands.git_remotes dir }
+  with
   | Ok out -> Some (remotes (String.trim out))
   | Error _ -> Option.map config_remotes (git_config dir)
 

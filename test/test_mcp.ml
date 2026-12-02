@@ -248,9 +248,9 @@ let refresh_tool () =
     {
       (Fake_forge.env forge) with
       run =
-        (fun ~timeout argv ->
+        (fun ?env ~timeout argv ->
           timeouts := timeout :: !timeouts;
-          inner ~timeout argv);
+          inner ?env ~timeout argv);
     }
   in
   let sess, _ = session_of (ok_or_fail (Mcp_server.server ctx env)) in

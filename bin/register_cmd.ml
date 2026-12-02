@@ -62,8 +62,14 @@ let deep =
        registration). Stored: later registrations of this repository run it too."
     ~doc_off:"No deep analysis (clears a stored deep flag)."
 
+let account =
+  str_opt "account" ~docv:"LOGIN"
+    "GitHub login to read the repository as (token from `gh auth token --user LOGIN` at \
+     run time, never stored). Absent: the entry's, its source's or the default account, \
+     else the active gh account."
+
 let register_cmd =
-  let run c target ownership confidential campaign domain notes rules deep =
+  let run c target ownership confidential campaign domain notes rules deep account =
     let args =
       `Assoc
         (("target", `String target)
@@ -76,6 +82,7 @@ let register_cmd =
                some_str "notes" notes;
                some_str "rules" rules;
                some_bool "deep" deep;
+               some_str "account" account;
              ])
     in
     run_ctx c (fun ctx ->
@@ -89,7 +96,7 @@ let register_cmd =
           a clone). Exit 0 when the fetch completed, 2 when it was partial, 1 on errors.")
     Term.(
       const run $ ctx_term $ register_target $ ownership $ confidential $ campaign
-      $ domain $ notes $ rules $ deep)
+      $ domain $ notes $ rules $ deep $ account)
 
 let kind_arg =
   Arg.(
@@ -105,7 +112,7 @@ let name_arg =
 
 let register_source_cmd =
   let host = str_opt "host" ~docv:"HOST" "Host name." in
-  let run c kind name host own probe subgroups confidential campaign_prefix =
+  let run c kind name host own probe subgroups confidential campaign_prefix account =
     let args =
       `Assoc
         (("kind", `String kind)
@@ -118,6 +125,7 @@ let register_source_cmd =
                some_bool "include_subgroups" subgroups;
                some_str "confidential" confidential;
                some_bool "campaign_prefix" campaign_prefix;
+               some_str "account" account;
              ])
     in
     run_ctx c (fun ctx ->
@@ -140,7 +148,10 @@ let register_source_cmd =
       $ str_opt "confidential" ~docv:"LEVEL" "generic | exclude-from-page | none."
       $ tri ~on:"campaign-prefix" ~off:"no-campaign-prefix"
           ~doc_on:"The name is a campaign owner prefix."
-          ~doc_off:"The name is not a campaign owner prefix (clears the stored flag).")
+          ~doc_off:"The name is not a campaign owner prefix (clears the stored flag)."
+      $ str_opt "account" ~docv:"LOGIN"
+          "GitHub kinds only: the GitHub login to read the source and its repositories \
+           as (token from `gh auth token --user LOGIN` at run time, never stored).")
 
 let unregister_cmd =
   let target =

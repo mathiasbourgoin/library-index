@@ -55,12 +55,12 @@ let read_small dir path =
   | _ -> None
   | exception Unix.Unix_error _ -> None
 
-let head ~run dir =
+let head ~(run : runner) dir =
   match run ~timeout:Proc.default_timeout [| "git"; "-C"; dir; "rev-parse"; "HEAD" |] with
   | Ok out when String.trim out <> "" -> Some (String.trim out)
   | _ -> None
 
-let context ~run ~language dir =
+let context ~(run : runner) ~language dir =
   let paths =
     match run ~timeout:Proc.default_timeout (Commands.git_ls_files_z dir) with
     | Ok out -> List.filter (fun p -> p <> "") (String.split_on_char '\000' out)
@@ -173,7 +173,7 @@ let load_row (ctx : Ctx.t) id =
         language = s 5;
       })
 
-let run_arch ~run ~bin ~wrapper ~language ~dir ~enrich out =
+let run_arch ~(run : runner) ~bin ~wrapper ~language ~dir ~enrich out =
   let argv =
     if wrapper then [| "env"; timeout_env; bin; dir; out; language |]
     else
@@ -194,7 +194,7 @@ let run_arch ~run ~bin ~wrapper ~language ~dir ~enrich out =
   run ~timeout:arch_timeout argv
 
 (* Each precondition is a step: [Error o] stops the analysis with the outcome [o]. *)
-let gate ~run (r : row) =
+let gate ~(run : runner option) (r : row) =
   if Eligibility.is_confidential ~campaign:r.campaign ~host:r.host then
     Error (outcome "skipped" (Some "campaign repository: not analysed"))
   else
@@ -218,7 +218,7 @@ let find_arch ?head_sha () =
             (outcome ?head_sha "skipped"
                (Some "arch-index not found on PATH (arch_index_cli or arch-index)")))
 
-let pick_language ~run ?head_sha (r : row) dir =
+let pick_language ~(run : runner) ?head_sha (r : row) dir =
   match arch_language (context ~run ~language:r.language dir) with
   | Some language -> Ok language
   | None ->
@@ -235,7 +235,7 @@ let check_lsp ?head_sha language =
   else Ok ()
 
 (* OCaml: the CMT enricher needs a build; the project is built only when allowed. *)
-let build_cause ~run ~allow_build ~language dir =
+let build_cause ~(run : runner) ~allow_build ~language dir =
   if language <> "ocaml" || built dir then None
   else if not allow_build then
     Some "not built: CMT enrichment skipped (allow_build=false)"
@@ -261,8 +261,8 @@ let imported_outcome ?head_sha ~language ~build_cause (i : Comment_db.imported) 
       (if causes = [] then "ok" else "partial")
       (if causes = [] then None else Some (String.concat "; " causes))
 
-let run_and_import (ctx : Ctx.t) (r : row) ~run ~bin ~wrapper ~language ~dir ?head_sha
-    ~build_cause () =
+let run_and_import (ctx : Ctx.t) (r : row) ~(run : runner) ~bin ~wrapper ~language ~dir
+    ?head_sha ~build_cause () =
   let out = temp_db ctx r.key in
   Fun.protect
     ~finally:(fun () -> remove_db out)
@@ -287,7 +287,7 @@ let run_and_import (ctx : Ctx.t) (r : row) ~run ~bin ~wrapper ~language ~dir ?he
    row before anything is analysed (AM-17). *)
 let runner_call (run : runner) (c : Commands.t) = run ~timeout:Proc.default_timeout c.argv
 
-let analyze_row (ctx : Ctx.t) ~run ~allow_build ?local (r : row) =
+let analyze_row (ctx : Ctx.t) ~(run : runner option) ~allow_build ?local (r : row) =
   let steps =
     let* () =
       match run with
@@ -324,7 +324,7 @@ let to_json ~key ~at o =
       ("calls", `Int o.calls);
     ]
 
-let analyze_id (ctx : Ctx.t) ~run ~allow_build ?local id =
+let analyze_id (ctx : Ctx.t) ~(run : runner option) ~allow_build ?local id =
   match load_row ctx id with
   | None -> Error "unknown repo"
   | Some r ->
@@ -338,7 +338,7 @@ let analyze_id (ctx : Ctx.t) ~run ~allow_build ?local id =
       let at = record ctx ~repo_id:r.id o in
       Ok (r.key, at, o)
 
-let analyze (ctx : Ctx.t) ~run ~allow_build ident =
+let analyze (ctx : Ctx.t) ~(run : runner option) ~allow_build ident =
   Errors.guard (fun () ->
       let* { Resolve.id; _ } = Resolve.resolve ctx.db ident in
       let* key, at, o = analyze_id ctx ~run ~allow_build id in
@@ -368,7 +368,7 @@ let summary_json s =
 
 let zero = { considered = 0; analysed = 0; ok = 0; partial = 0; skipped = 0; failed = 0 }
 
-let refresh_hook (ctx : Ctx.t) ~run =
+let refresh_hook (ctx : Ctx.t) ~(run : runner) =
   let candidates =
     match
       Errors.guard (fun () ->

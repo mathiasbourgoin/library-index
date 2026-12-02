@@ -33,6 +33,10 @@
       include_subgroups = true
       confidential = "none"             # generic | exclude-from-page | none
       campaign_prefix = false
+      account = "example-login"         # GitHub kinds: read as this gh account
+
+      [accounts]
+      github = "example-login"          # default for GitHub reads bound to no account
 
       [[repo]]
       target = "https://github.com/example-org/tool"
@@ -41,6 +45,7 @@
       confidential = "none"
       campaign = false
       deep = false
+      account = "example-login"         # GitHub repository: overrides its source's
 
       [classify]
       mirror_name_regex = "upstream|vendor"
@@ -100,6 +105,9 @@ val ownership_names : (string * ownership) list
 val ownership_name : ownership -> string
 (** The spelling of an ownership in [sources.toml] and the DB. *)
 
+val github_kinds : kind list
+(** The kinds that read GitHub (the ones that may carry an [account]). *)
+
 val kind_name : kind -> string
 (** The spelling of a source kind, e.g. ["github-org"]. *)
 
@@ -112,6 +120,10 @@ type source = {
   include_subgroups : bool;  (** GitLab groups: list subgroups (default [true]). *)
   confidential : confidential;
   campaign_prefix : bool;  (** The name is a campaign owner prefix. *)
+  account : string option;
+      (** The GitHub account (a login) this source is read as; its repositories inherit
+          it. [None]: the {!accounts} default, else the ambient account. GitHub kinds
+          only. *)
 }
 (** One [[[source]]] entry. *)
 
@@ -126,6 +138,9 @@ type repo = {
   campaign : bool;  (** A campaign repository (withheld description, no documents). *)
   campaign_prefix : bool;
   deep : bool;  (** Deep analysis requested: registration runs {!Analysis.analyze}. *)
+  account : string option;
+      (** The GitHub account (a login) this repository is read as, overriding its
+          source's. GitHub repositories only. *)
 }
 (** One [[[repo]]] entry: an explicitly registered repository ([register]). *)
 
@@ -171,8 +186,16 @@ type render = {
 }
 (** Texts and paths of the rendered views. *)
 
+type accounts = {
+  github : string option;
+      (** [[accounts].github]: the account of every GitHub read no source or repository
+          binds to an account. *)
+}
+(** Per-forge default accounts. *)
+
 type t = {
   owner : owner;
+  accounts : accounts;
   render : render;
   sources : source list;  (** In file order. *)
   repos : repo list;

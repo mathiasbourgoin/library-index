@@ -125,6 +125,12 @@ let register_repo_in =
         bool
           "Optional: run the arch-index analysis after the fetch (no build; needs a \
            local checkout, arch-index and the language server on PATH)" );
+      ( "account",
+        str
+          "Optional: the GitHub login to read this repository as (its token comes from \
+           `gh auth token --user <login>` at run time and is never stored); a login, \
+           never a token. Absent: the entry's account, its source's, the default, else \
+           the active gh account" );
     ]
 
 let register_source_in =
@@ -142,6 +148,10 @@ let register_source_in =
       ("include_subgroups", bool "Optional, GitLab groups (default true)");
       ("confidential", str "Optional: generic | exclude-from-page | none");
       ("campaign_prefix", bool "Optional: the name is a campaign owner prefix");
+      ( "account",
+        str
+          "Optional, GitHub kinds only: the GitHub login to read this source (and the \
+           repositories it lists) as; a login, never a token" );
     ]
 
 let unregister_repo_in =

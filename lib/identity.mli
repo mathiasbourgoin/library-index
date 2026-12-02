@@ -15,6 +15,7 @@ type registration = {
       (** [campaign = true], [campaign_prefix = true] or [confidential = "generic"]. *)
   exclude_from_page : bool;  (** [confidential = "exclude-from-page"]. *)
   deep : bool;  (** Deep analysis requested. *)
+  account : string option;  (** The [[[repo]]] entry's GitHub account. *)
 }
 (** One [[[repo]]] entry whose key is known: its [key] member, else the key of a
     GitHub/GitLab [target] URL ({!Remote.norm_remote}). *)
@@ -58,6 +59,11 @@ type t = {
       (** [local-root] sources flagged [campaign_prefix] or any [confidential] level, as
           written: every repository with a checkout under one is a campaign repository
           ({!Local_keys}). *)
+  gh_default_account : string option;  (** [[accounts].github]. *)
+  source_accounts : (string * string) list;
+      (** The GitHub sources that bind an account, in file order: their row label
+          ([gh-user], [gh-affiliation], [gh-org:<name>], [gh-collab:<name>],
+          [gh-memberships], [gh-participation], lowercased) and the login. *)
 }
 
 val empty : t
@@ -98,3 +104,25 @@ val is_registered : t -> string -> bool
 val is_registered_campaign : t -> string -> bool
 (** [is_registered_campaign t key] is [true] when [key]'s registration makes it a campaign
     repository ([campaign = true] or [confidential = "generic"]). *)
+
+(** {2 Accounts}
+
+    Which GitHub login a read runs as (spec: forge accounts). The precedence, most
+    specific first: the [[[repo]]] entry's [account]; the account of the source that
+    listed the row (several sources: the first in file order); [[accounts].github]; none
+    (the ambient account, the environment unchanged). GitLab and local rows never have an
+    account. *)
+
+val account_of_label : t -> string -> string option
+(** [account_of_label t label] is the account of the source whose row label is [label]
+    ([gh-org:<name>] and [gh-collab:<name>] are matched ignoring case), else [None]. This
+    is the account of a listing; it does not apply the default. *)
+
+val account_for_key : t -> string -> string option
+(** [account_for_key t key] is the account of a [github:] key from its registration, else
+    the default; [None] for any other host. For a repository no row describes yet. *)
+
+val account_for_row : t -> Yojson.Safe.t -> string option
+(** [account_for_row t row] is the account to read the raw-shape [row] as: its
+    registration's, else its [sources] labels' (first in file order), else the default;
+    [None] unless the row's host is [github]. *)

@@ -15,6 +15,7 @@ type args = {
   include_subgroups : bool option;
   confidential : Config.confidential option;
   campaign_prefix : bool option;
+  account : string option;
 }
 
 let keys =
@@ -27,6 +28,7 @@ let keys =
     "include_subgroups";
     "confidential";
     "campaign_prefix";
+    "account";
   ]
 
 let parse args =
@@ -39,6 +41,7 @@ let parse args =
   let* probe = Args.opt_bool o "probe" in
   let* include_subgroups = Args.opt_bool o "include_subgroups" in
   let* campaign_prefix = Args.opt_bool o "campaign_prefix" in
+  let* account = Reg_common.account o kind in
   let* confidential = Args.opt_string o "confidential" in
   let* confidential =
     Reg_common.closed "confidential" Config.confidential_names confidential
@@ -69,6 +72,7 @@ let parse args =
       include_subgroups;
       confidential;
       campaign_prefix;
+      account;
     }
 
 let same_source (a : Config.source) (b : Config.source) =
@@ -88,6 +92,7 @@ let merged ~(existing : Config.source option) (a : args) : Config.source =
           include_subgroups = true;
           confidential = Not_confidential;
           campaign_prefix = false;
+          account = None;
         }
   in
   let keep v d = Option.value v ~default:d in
@@ -99,6 +104,7 @@ let merged ~(existing : Config.source option) (a : args) : Config.source =
     include_subgroups = keep a.include_subgroups base.include_subgroups;
     confidential = keep a.confidential base.confidential;
     campaign_prefix = keep a.campaign_prefix base.campaign_prefix;
+    account = (match a.account with Some x -> Some x | None -> base.account);
   }
 
 (* A local root must be an existing directory before anything is registered. *)
@@ -219,8 +225,8 @@ let docs (ctx : Ctx.t) env ~call ?deadline keys =
       if past deadline then None
       else
         Some
-          (Doc_refresh.run ctx.db ~call ~now:(ctx.now ()) ~full:false ~workers:1
-             ~file_workers:env.Repo_refresh.workers ~key ()))
+          (Doc_refresh.run ctx.db ~id:ctx.identity ~call ~now:(ctx.now ()) ~full:false
+             ~workers:1 ~file_workers:env.Repo_refresh.workers ~key ()))
     (List.sort compare keys)
 
 let result ~(src : Config.source) ~outcome ~listed ~tl ~docs ~gaps : outcome =

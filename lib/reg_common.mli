@@ -48,3 +48,7 @@ val with_field : string -> Yojson.Safe.t -> Yojson.Safe.t -> Yojson.Safe.t
 val source_json : Config.source -> Yojson.Safe.t
 (** [source_json s] is the JSON view of a source entry used in results (every string value
     redacted). *)
+
+val account : Args.obj -> Config.kind -> (string option, string) result
+(** [account o kind] reads the optional ["account"] member of a registration's arguments:
+    a login ({!Account.check}), accepted on GitHub kinds only. *)

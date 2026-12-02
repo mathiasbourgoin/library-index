@@ -16,16 +16,45 @@ type limiter = {
   lock : Mutex.t;
   stopped : (string, unit) Hashtbl.t;
   deadline : float option;
+  token_lock : Mutex.t;
+  tokens : (string, string option) Hashtbl.t;
+      (** Account login to its token for this run ([None]: unobtainable). Memory only. *)
 }
 
 let limiter ?deadline () =
-  { lock = Mutex.create (); stopped = Hashtbl.create 2; deadline }
+  {
+    lock = Mutex.create ();
+    stopped = Hashtbl.create 2;
+    deadline;
+    token_lock = Mutex.create ();
+    tokens = Hashtbl.create 2;
+  }
 
 let locked l f = Mutex.protect l.lock f
 
 let stopped_hosts l =
   locked l (fun () ->
       List.sort compare (Hashtbl.fold (fun k () a -> k :: a) l.stopped []))
+
+(* The token of [account], asked once per run. A failure is remembered too: an account
+   without a token fails every call of the run at once, never reaching another account. *)
+let token env lim account =
+  Mutex.protect lim.token_lock (fun () ->
+      match Hashtbl.find_opt lim.tokens account with
+      | Some t -> t
+      | None ->
+          let t =
+            if not (Account.valid account) then None
+            else
+              match
+                env.run ~env:Account.token_env ~timeout:Proc.default_timeout
+                  (Account.token_argv account)
+              with
+              | Ok out when String.trim out <> "" -> Some (String.trim out)
+              | _ -> None
+          in
+          Hashtbl.replace lim.tokens account t;
+          t)
 
 let call env lim (c : Commands.t) =
   let prog = if Array.length c.argv > 0 then c.argv.(0) else "" in
@@ -40,7 +69,18 @@ let call env lim (c : Commands.t) =
   if locked lim (fun () -> Hashtbl.mem lim.stopped prog) then Error `Rate_limit
   else if timeout <= 0. then Error `Network
   else
-    match env.run ~timeout c.argv with
+    let result =
+      match c.account with
+      | None -> env.run ~timeout c.argv
+      | Some a when prog <> "gh" ->
+          ignore a;
+          Error `Other
+      | Some a -> (
+          match token env lim a with
+          | None -> Error (`No_token a)
+          | Some t -> env.run ~env:[ ("GH_TOKEN", t) ] ~timeout c.argv)
+    in
+    match result with
     | Error `Rate_limit ->
         locked lim (fun () -> Hashtbl.replace lim.stopped prog ());
         Error `Rate_limit
@@ -94,9 +134,19 @@ let search_for (commits, prs) row =
     let find tbl = Option.value (List.assoc_opt fn tbl) ~default:0 in
     (find commits, find prs)
 
+let scoped_call account call c = call (Commands.with_account account c)
+
+(* The listing row of a run carries its [sources]; a stored one is the fallback. *)
+let with_labels ~(stored : stored) row =
+  match (Jsonx.get "sources" row, stored.row) with
+  | `Null, Some s -> Jsonx.set "sources" (Jsonx.get "sources" s) row
+  | _ -> row
+
 let process ~id ~call ~now ~full ~search ~(stored : stored) ?(local = Local_keys.empty)
     ?readme_url listed =
   let row = merge_listing ~stored:stored.row listed in
+  (* Every forge command of this repository runs as its account (spec: forge accounts). *)
+  let call = scoped_call (Identity.account_for_row id (with_labels ~stored row)) call in
   (* The one campaign decision of every write path ({!Campaign.decide}, INV-D). *)
   let campaign = Campaign.decide ~id ~call ~local ?stored:stored.row row in
   let row = if campaign then Jsonx.set "campaign" (`Bool true) row else row in
@@ -174,7 +224,12 @@ let local_metadata ~call row =
   match Jsonx.get "local_paths" row with
   | `List (`String dir :: _) -> (
       match
-        call { Commands.purpose = Local_git; argv = Commands.git_last_commit dir }
+        call
+          {
+            Commands.purpose = Local_git;
+            account = None;
+            argv = Commands.git_last_commit dir;
+          }
       with
       | Ok out when String.trim out <> "" ->
           let t = `String (String.trim out) in
@@ -187,14 +242,15 @@ let local_metadata ~call row =
 
 (* The current listing-equivalent row of a stored repo (stored row overlaid with fresh
    metadata), plus the GitLab readme_url. *)
-let current_metadata ~call stored_row =
+let current_metadata ~id ~call stored_row =
+  let call = scoped_call (Identity.account_for_row id stored_row) call in
   let overlay = function
     | `Assoc m -> List.fold_left (fun r (k, v) -> Jsonx.set k v r) stored_row m
     | fresh -> fresh
   in
   let full_name = Option.value (Jsonx.str "full_name" stored_row) ~default:"" in
   let fetch argv norm =
-    match call { Commands.purpose = Metadata; argv } with
+    match call { Commands.purpose = Metadata; account = None; argv } with
     | Error f -> Error f
     | Ok out -> (
         match Jsonx.parse out with
@@ -256,7 +312,8 @@ let stored_search db =
   (Globals.search_counts db "gh_search_commits", Globals.search_counts db "gh_search_prs")
 
 let docs_step (ctx : Ctx.t) env ~call ~now ~full key =
-  Doc_refresh.run ctx.db ~call ~now ~full ~workers:1 ~file_workers:env.workers ~key ()
+  Doc_refresh.run ctx.db ~id:ctx.identity ~call ~now ~full ~workers:1
+    ~file_workers:env.workers ~key ()
 
 let with_docs (rep : report) (d : Doc_refresh.summary) =
   let gaps = rep.gaps @ d.gaps in
@@ -289,7 +346,7 @@ let refresh_one (ctx : Ctx.t) env ?deadline ?(progress = fun _ _ -> ()) ~full id
       in
       let call = call env (limiter ?deadline ()) in
       progress 1. "metadata";
-      match current_metadata ~call row with
+      match current_metadata ~id:ctx.identity ~call row with
       | Error f ->
           let gap =
             Printf.sprintf "%s: metadata failed (%s); nothing written" r.key

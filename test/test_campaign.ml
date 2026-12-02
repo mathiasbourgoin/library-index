@@ -417,13 +417,13 @@ let write_after_concurrent_mark () =
     {
       (Fake_forge.env (Fake_forge.create ())) with
       run =
-        (fun ~timeout argv ->
+        (fun ?env ~timeout argv ->
           if Array.length argv > 0 && argv.(0) = "git" then (
-            let r = Proc.run ~timeout argv in
+            let r = Proc.run ?env ~timeout argv in
             if List.mem "ls-files" (Array.to_list argv) then
               Db.run ctx.db "UPDATE repos SET campaign = 1 WHERE key = ?" [ Db.text key ];
             r)
-          else fake ~timeout argv);
+          else fake ?env ~timeout argv);
     }
   in
   ignore (Test_support.Doc_fixture.ingest ctx env);

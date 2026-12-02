@@ -233,11 +233,11 @@ let unreadable_env forge dir =
   {
     env with
     run =
-      (fun ~timeout argv ->
+      (fun ?env:e ~timeout argv ->
         match Array.to_list argv with
         | "git" :: "-C" :: d :: rest when d = dir && List.mem "remote" rest ->
             Error `Other
-        | _ -> env.run ~timeout argv);
+        | _ -> env.run ?env:e ~timeout argv);
   }
 
 (* git refuses the checkout (renamed, so its name does not match the repository): its
@@ -274,7 +274,12 @@ let local_git_not_deadlined () =
   Alcotest.(check bool)
     "local git runs after the deadline" true
     (Result.is_ok
-       (call { Commands.purpose = Local_git; argv = [| "git"; "--version" |] }))
+       (call
+          {
+            Commands.purpose = Local_git;
+            account = None;
+            argv = [| "git"; "--version" |];
+          }))
 
 let import_raw_sticky () =
   let ctx = data_ctx () in
