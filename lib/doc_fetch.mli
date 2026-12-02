@@ -160,6 +160,13 @@ type tree_budget = { max_pages : int; max_seconds : float }
 (** The cap on one repository's forge tree listing: pages fetched and wall-clock seconds.
 *)
 
+val resolve_tree_budget :
+  max_pages:string option -> max_seconds:string option -> tree_budget
+(** The budget from the values of [LIBRARY_INDEX_TREE_MAX_PAGES] (an integer from 1 to
+    100000) and [LIBRARY_INDEX_TREE_MAX_SECONDS] (an integer from 1 to 86400); a missing,
+    malformed or out-of-range value is the default of its field. {!run} reads them from
+    the environment when [tree_budget] is not given. *)
+
 val default_tree_budget : tree_budget
 (** [1000] pages (100,000 entries, GitHub's own recursive-tree limit) and [600.] seconds.
 *)
@@ -182,5 +189,7 @@ val run :
     server ignores keyset), each call under the usual short timeout. A [`Network] page
     failure is retried twice (1 s, 2 s), a rate limit never. When the response carries
     [RateLimit-Remaining] at 3 or less, the next page waits for [RateLimit-Reset]. The
-    listing stops at [tree_budget]. A GitHub tree with [truncated: true] is a partial
-    listing too. See {!result.tree_gap}. [sleep] and [now] default to the real ones. *)
+    listing stops at [tree_budget] (a budget stop is recorded as [`Other]); a repeated
+    cursor stops it too. GitLab tree listings are serialized across threads (one at a
+    time). A GitHub tree with [truncated: true] is a partial listing too. See
+    {!result.tree_gap}. [sleep] and [now] default to the real ones. *)

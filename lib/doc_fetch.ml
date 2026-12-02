@@ -339,6 +339,29 @@ let blob_entries ~id_field items =
 type tree_budget = { max_pages : int; max_seconds : float }
 
 let default_tree_budget = { max_pages = 1000; max_seconds = 600. }
+let env_tree_max_pages = "LIBRARY_INDEX_TREE_MAX_PAGES"
+let env_tree_max_seconds = "LIBRARY_INDEX_TREE_MAX_SECONDS"
+
+let resolve_tree_budget ~max_pages ~max_seconds =
+  let int_in lo hi = function
+    | Some v -> (
+        match int_of_string_opt (String.trim v) with
+        | Some n when n >= lo && n <= hi -> Some n
+        | _ -> None)
+    | None -> None
+  in
+  {
+    max_pages =
+      Option.value (int_in 1 100000 max_pages) ~default:default_tree_budget.max_pages;
+    max_seconds =
+      Option.fold ~none:default_tree_budget.max_seconds ~some:float_of_int
+        (int_in 1 86400 max_seconds);
+  }
+
+let tree_budget_of_env () =
+  resolve_tree_budget
+    ~max_pages:(Sys.getenv_opt env_tree_max_pages)
+    ~max_seconds:(Sys.getenv_opt env_tree_max_seconds)
 
 (* The blobs listed and, when the listing stopped early, why: the failure class and the
    gap sentence ("tree listing incomplete after N pages (reason)"). *)
@@ -386,12 +409,15 @@ let split_response out =
         in
         (headers, body)
 
-let token_char c =
-  (match c with 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' -> true | _ -> false)
-  || c = '_' || c = '-' || c = '=' || c = '%'
+(* The [page_token] parameter (after [?] or [&]) of the [rel="next"] link; only a plain
+   token is accepted, so the next command is built by us, never from a URL the server
+   sent. *)
+let rec find_param part from =
+  match index_from part "page_token=" from with
+  | None -> None
+  | Some i when i > 0 && (part.[i - 1] = '?' || part.[i - 1] = '&') -> Some i
+  | Some i -> find_param part (i + 1)
 
-(* The [page_token] of the [rel="next"] link; only a plain token is accepted, so the next
-   command is built by us, never from a URL the server sent. *)
 let next_token headers =
   match List.assoc_opt "link" headers with
   | None -> None
@@ -400,12 +426,12 @@ let next_token headers =
         (fun part ->
           if index_from part "rel=\"next\"" 0 = None then None
           else
-            match index_from part "page_token=" 0 with
+            match find_param part 0 with
             | None -> None
             | Some i ->
                 let start = i + String.length "page_token=" in
                 let stop = ref start in
-                while !stop < String.length part && token_char part.[!stop] do
+                while !stop < String.length part && Commands.token_char part.[!stop] do
                   incr stop
                 done;
                 if !stop > start then Some (String.sub part start (!stop - start))
@@ -436,7 +462,13 @@ let incomplete pages reason =
     (if pages = 1 then "" else "s")
     reason
 
+(* GitLab trees are listed one at a time across threads: with several repositories
+   refreshed in parallel, their pages would otherwise add up against the rate limit (and
+   [RateLimit-Remaining] could not pace them). The budget starts once the lock is held. *)
+let tree_lock = Mutex.create ()
+
 let gl_tree ~call ~sleep ~now ~budget t =
+  Mutex.protect tree_lock @@ fun () ->
   let started = now () in
   let fetch cursor =
     let argv = Commands.gl_doc_tree ~cursor ~id:t.gl_id ~full_name:t.full_name () in
@@ -451,14 +483,14 @@ let gl_tree ~call ~sleep ~now ~budget t =
     in
     go retry_delays
   in
-  let rec loop cursor pages acc =
-    let stop f reason =
-      Ok { entries = acc; stopped = Some (f, incomplete pages reason) }
-    in
+  (* [acc] is reversed: reversed once at the end. *)
+  let rec loop cursor seen pages acc =
+    let finish acc stopped = Ok { entries = List.rev acc; stopped } in
+    let stop f reason = finish acc (Some (f, incomplete pages reason)) in
     if pages >= budget.max_pages then
       stop `Other (Printf.sprintf "page budget of %d reached" budget.max_pages)
     else if now () -. started > budget.max_seconds then
-      stop `Network (Printf.sprintf "time budget of %.0f s reached" budget.max_seconds)
+      stop `Other (Printf.sprintf "time budget of %.0f s reached" budget.max_seconds)
     else
       match fetch cursor with
       | Error `Not_found when pages = 0 -> Error `Not_found
@@ -468,7 +500,7 @@ let gl_tree ~call ~sleep ~now ~budget t =
           let headers, body = split_response out in
           match Jsonx.parse body with
           | Some (`List items) -> (
-              let acc = acc @ blob_entries ~id_field:"id" items in
+              let acc = List.rev_append (blob_entries ~id_field:"id" items) acc in
               let pages = pages + 1 in
               let next =
                 match next_token headers with
@@ -476,25 +508,23 @@ let gl_tree ~call ~sleep ~now ~budget t =
                 | None -> Option.map (fun n -> Commands.Page n) (next_offset_page headers)
               in
               match next with
-              | None -> Ok { entries = acc; stopped = None }
+              | None -> finish acc None
+              | Some c when List.mem c seen ->
+                  finish acc (Some (`Other, incomplete pages "cursor repeated"))
               | Some c ->
                   let wait = rate_wait ~now headers in
                   if wait > 0. && now () -. started +. wait > budget.max_seconds then
-                    Ok
-                      {
-                        entries = acc;
-                        stopped =
-                          Some
-                            ( `Rate_limit,
-                              incomplete pages
-                                "rate limit window not reopened within the time budget" );
-                      }
+                    finish acc
+                      (Some
+                         ( `Rate_limit,
+                           incomplete pages
+                             "rate limit window not reopened within the time budget" ))
                   else (
                     if wait > 0. then sleep wait;
-                    loop c pages acc))
+                    loop c (c :: seen) pages acc))
           | _ -> if pages = 0 then Error `Other else stop `Other "unreadable page")
   in
-  loop Commands.First 0 []
+  loop Commands.First [] 0 []
 
 let github_limit = "truncated by GitHub: more than 100,000 entries or 7 MB"
 
@@ -742,8 +772,8 @@ let from_api ~call ~cap ~full ~workers ~sleep ~now ~budget t =
         tree_gap = Some msg;
       }
 
-let run ?max_manifests ?(sleep = Unix.sleepf) ?(now = Unix.gettimeofday)
-    ?(tree_budget = default_tree_budget) ~call ~full ~workers t =
+let run ?max_manifests ?(sleep = Unix.sleepf) ?(now = Unix.gettimeofday) ?tree_budget
+    ~call ~full ~workers t =
   let cap =
     resolve_max_manifests ?explicit:max_manifests
       ~env:(Sys.getenv_opt env_max_manifests)
@@ -754,7 +784,10 @@ let run ?max_manifests ?(sleep = Unix.sleepf) ?(now = Unix.gettimeofday)
     | Some dir -> from_local ~call ~cap t dir
     | None when t.host <> "github" && t.host <> "gitlab" -> empty t No_source
     | None when not (api_due ~full t) -> empty t Not_due
-    | None -> from_api ~call ~cap ~full ~workers ~sleep ~now ~budget:tree_budget t
+    | None ->
+        from_api ~call ~cap ~full ~workers ~sleep ~now
+          ~budget:(match tree_budget with Some b -> b | None -> tree_budget_of_env ())
+          t
   with
   | Unix.Unix_error _ | Sys_error _ | Failure _ | Not_found | Invalid_argument _
   | Yojson.Json_error _

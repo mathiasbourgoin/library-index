@@ -128,6 +128,121 @@ let percent_encoded_token () =
   Alcotest.check strs "both pages" [ "README.md"; "docs/a.md" ] (paths r);
   Alcotest.(check bool) "complete" true r.complete
 
+let repeated_cursor () =
+  (* T1 links back to T1: stop at once instead of looping to the budget. *)
+  let forge = Fake_forge.create () in
+  Fake_forge.ok forge first (resp ~headers:[ link "T1" ] (blobs [ "README.md" ]));
+  Fake_forge.ok forge (page_path "T1")
+    (resp ~headers:[ link "T1" ] (blobs [ "docs/a.md" ]));
+  file forge "README.md" "# R\n\nr\n";
+  file forge "docs/a.md" "# A\n\na\n";
+  let r = run forge in
+  Alcotest.(check (option string))
+    "gap" (Some "tree listing incomplete after 2 pages (cursor repeated)") r.tree_gap;
+  Alcotest.(check int) "two tree calls" 2 (tree_calls forge);
+  Alcotest.(check bool)
+    "partial, other" true
+    ((not r.complete) && r.keep = None && r.failures = [ (Commands.Doc_tree, `Other) ]);
+  (* The same for the offset fallback. *)
+  let forge = Fake_forge.create () in
+  let off = "projects/42/repository/tree?recursive=true&per_page=100&page=2" in
+  Fake_forge.ok forge first
+    (resp ~headers:[ ("X-Next-Page", "2") ] (blobs [ "README.md" ]));
+  Fake_forge.ok forge off (resp ~headers:[ ("X-Next-Page", "2") ] (blobs [ "docs/a.md" ]));
+  file forge "README.md" "# R\n\nr\n";
+  file forge "docs/a.md" "# A\n\na\n";
+  let r = run forge in
+  Alcotest.(check (option string))
+    "offset gap" (Some "tree listing incomplete after 2 pages (cursor repeated)")
+    r.tree_gap;
+  Alcotest.(check int) "two tree calls" 2 (tree_calls forge)
+
+let foreign_host_valid_token () =
+  let forge = Fake_forge.create () in
+  Fake_forge.ok forge first
+    (resp
+       ~headers:[ ("Link", "<https://evil.example/x?page_token=ABC>; rel=\"next\"") ]
+       (blobs [ "README.md" ]));
+  Fake_forge.ok forge (page_path "ABC") (resp (blobs [ "docs/a.md" ]));
+  file forge "README.md" "# R\n\nr\n";
+  file forge "docs/a.md" "# A\n\na\n";
+  let r = run forge in
+  Alcotest.check strs "both pages" [ "README.md"; "docs/a.md" ] (paths r);
+  List.iter
+    (fun argv ->
+      Array.iter
+        (fun a ->
+          Alcotest.(check bool)
+            "no foreign host in argv" false
+            (Re.execp (Re.compile (Re.str "evil.example")) a))
+        argv)
+    (Fake_forge.calls forge);
+  Alcotest.(check bool)
+    "second call on our own path" true
+    (Fake_forge.called forge (page_path "ABC"))
+
+let token_parameter_name () =
+  (* Only a parameter named exactly page_token counts. *)
+  let forge = Fake_forge.create () in
+  Fake_forge.ok forge first
+    (resp
+       ~headers:[ ("Link", "<https://gitlab.com/x?xpage_token=ABC&id=1>; rel=\"next\"") ]
+       (blobs [ "README.md" ]));
+  file forge "README.md" "# R\n\nr\n";
+  let r = run forge in
+  Alcotest.(check int) "no second call" 1 (tree_calls forge);
+  Alcotest.(check bool) "complete" true r.complete;
+  Alcotest.check_raises "Commands rejects a bad token"
+    (Invalid_argument "gl_doc_tree: bad page token") (fun () ->
+      ignore
+        (Commands.gl_doc_tree ~cursor:(Commands.Token "a&b") ~id:(Some 1) ~full_name:"g/p"
+           ()))
+
+let budget_env () =
+  let b = Doc_fetch.resolve_tree_budget in
+  let d = Doc_fetch.default_tree_budget in
+  Alcotest.(check int) "default pages" 1000 d.max_pages;
+  Alcotest.(check (float 0.)) "default seconds" 600. d.max_seconds;
+  let check what (p, s) (ep, es) =
+    let r = b ~max_pages:p ~max_seconds:s in
+    Alcotest.(check int) (what ^ " pages") ep r.max_pages;
+    Alcotest.(check (float 0.)) (what ^ " seconds") es r.max_seconds
+  in
+  check "unset" (None, None) (1000, 600.);
+  check "valid" (Some " 50 ", Some "90") (50, 90.);
+  check "bounds" (Some "100000", Some "86400") (100000, 86400.);
+  check "zero" (Some "0", Some "0") (1000, 600.);
+  check "too large" (Some "100001", Some "86401") (1000, 600.);
+  check "junk" (Some "x", Some "1e3") (1000, 600.)
+
+(* Two repositories listed by two threads never list their trees at the same time. *)
+let trees_serialized () =
+  let forge = Fake_forge.create () in
+  three_pages forge;
+  let env = Fake_forge.env forge in
+  let inflight = ref 0 and peak = ref 0 and lock = Mutex.create () in
+  let slow : Proc.runner =
+   fun ~timeout argv ->
+    let tree =
+      Re.execp (Re.compile (Re.str "/repository/tree")) (Fake_forge.key_of argv)
+    in
+    if tree then (
+      Mutex.protect lock (fun () ->
+          incr inflight;
+          peak := max !peak !inflight);
+      Unix.sleepf 0.01);
+    let r = env.run ~timeout argv in
+    if tree then Mutex.protect lock (fun () -> decr inflight);
+    r
+  in
+  let call = Repo_refresh.call { env with run = slow } (Repo_refresh.limiter ()) in
+  let one () =
+    ignore (Doc_fetch.run ~sleep:(fun _ -> ()) ~call ~full:false ~workers:1 (target ()))
+  in
+  let ts = List.init 3 (fun _ -> Thread.create one ()) in
+  List.iter Thread.join ts;
+  Alcotest.(check int) "one tree listing at a time" 1 !peak
+
 let hostile_link_is_not_followed () =
   (* Only a plain page_token is used; the URL the server sends is never followed. *)
   let forge = Fake_forge.create () in
@@ -260,7 +375,10 @@ let time_budget () =
     (match r.tree_gap with
     | Some m -> Re.execp (Re.compile (Re.str "time budget of 150 s reached")) m
     | None -> false);
-  Alcotest.(check bool) "fewer than three pages" true (tree_calls forge < 3)
+  Alcotest.(check bool) "fewer than three pages" true (tree_calls forge < 3);
+  Alcotest.(check bool)
+    "recorded as other, not network" true
+    (r.failures = [ (Commands.Doc_tree, `Other) ])
 
 let github_truncated () =
   let forge = Fake_forge.create () in
@@ -335,6 +453,10 @@ let () =
           Alcotest.test_case "small repository" `Quick small_repo_plain_and_headers;
           Alcotest.test_case "offset fallback" `Quick offset_fallback;
           Alcotest.test_case "encoded token" `Quick percent_encoded_token;
+          Alcotest.test_case "repeated cursor" `Quick repeated_cursor;
+          Alcotest.test_case "foreign host, valid token" `Quick foreign_host_valid_token;
+          Alcotest.test_case "token parameter name" `Quick token_parameter_name;
+          Alcotest.test_case "serialized trees" `Quick trees_serialized;
           Alcotest.test_case "link not followed" `Quick hostile_link_is_not_followed;
           Alcotest.test_case "first page failure" `Quick first_page_failure;
         ] );
@@ -348,6 +470,7 @@ let () =
         [
           Alcotest.test_case "pages" `Quick page_budget;
           Alcotest.test_case "time" `Quick time_budget;
+          Alcotest.test_case "environment" `Quick budget_env;
         ] );
       ("github", [ Alcotest.test_case "truncated" `Quick github_truncated ]);
       ("store", [ Alcotest.test_case "partial keeps stored" `Quick partial_keeps_stored ]);

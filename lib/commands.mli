@@ -92,6 +92,10 @@ type gl_cursor =
   | Token of string  (** The [page_token] of a keyset [Link: rel="next"]. *)
   | Page of int  (** Offset page, for a server that ignores keyset pagination. *)
 
+val token_char : char -> bool
+(** A character of a keyset [page_token]: letters, digits and [_ - = %] (the token is
+    percent-encoded by GitLab). *)
+
 val gl_doc_tree :
   ?cursor:gl_cursor -> id:int option -> full_name:string -> unit -> string array
 (** One page of
