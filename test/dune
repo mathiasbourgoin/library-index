@@ -32,7 +32,8 @@
   test_hardening_misc
   test_hardening_refresh
   test_import
-  test_freeze)
+  test_freeze
+  test_tree_pagination)
  (modules
   test_migration
   test_db
@@ -61,7 +62,8 @@
   test_hardening_misc
   test_hardening_refresh
   test_import
-  test_freeze)
+  test_freeze
+  test_tree_pagination)
  (libraries
   library_index
   test_support

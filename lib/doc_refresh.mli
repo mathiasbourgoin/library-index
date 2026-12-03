@@ -42,12 +42,16 @@ val run :
   full:bool ->
   workers:int ->
   file_workers:int ->
+  ?sleep:(float -> unit) ->
+  ?tree_budget:Doc_fetch.tree_budget ->
   ?key:string ->
   unit ->
   summary
-(** [run db ~call ~now ~full ~workers ~file_workers ?key ()] ingests the documents of
-    every eligible row (only of [key] when given). Repositories run on [workers] threads,
-    API file fetches of one repository on [file_workers] threads. A failure keeps the
-    repository's previous documents and adds a gap line
-    ["<key>: docs <purpose> failed (<class>); previous documents kept"]. Never raises: a
-    DB error becomes a gap line. *)
+(** [run db ~call ~now ~full ~workers ~file_workers ?sleep ?tree_budget ?key ()] ingests
+    the documents of every eligible row (only of [key] when given). Repositories run on
+    [workers] threads, API file fetches of one repository on [file_workers] threads. A
+    failure keeps the repository's previous documents and adds a gap line
+    ["<key>: docs <purpose> failed (<class>); previous documents kept"], or, when the
+    forge tree listing stopped early ({!Doc_fetch.result.tree_gap}),
+    ["<key>: docs tree listing incomplete after N pages (<reason>); previous documents
+     kept"]. Never raises: a DB error becomes a gap line. *)

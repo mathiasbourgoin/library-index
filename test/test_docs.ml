@@ -501,8 +501,14 @@ let api_docs () =
   let ctx = empty_ctx () in
   let key = F.insert_repo ctx ~host:"gitlab" ~gl_id:42 ~owner:"acme" "glib" in
   let forge = Fake_forge.create () in
-  Fake_forge.ok forge "projects/42/repository/tree?recursive=true&per_page=100"
-    {|[{"path":"README.md","type":"blob","id":"r"}][{"path":"docs/guide.md","type":"blob","id":"g"}]|};
+  Fake_forge.ok forge F.gl_first_page
+    ("HTTP/2.0 200 OK\n\
+      Link: \
+      <https://gitlab.com/api/v4/projects/42/repository/tree?id=42&page=1&page_token=T1&pagination=keyset&per_page=100&recursive=true>; \
+      rel=\"next\"\n\n" ^ {|[{"path":"README.md","type":"blob","id":"r"}]|});
+  Fake_forge.ok forge
+    (F.gl_first_page ^ "&page_token=T1")
+    ("HTTP/2.0 200 OK\n\n" ^ {|[{"path":"docs/guide.md","type":"blob","id":"g"}]|});
   Fake_forge.ok forge "projects/42/repository/files/README%2Emd/raw?ref=main"
     "# G\n\nhi\n";
   Fake_forge.ok forge "projects/42/repository/files/docs%2Fguide%2Emd/raw?ref=main"

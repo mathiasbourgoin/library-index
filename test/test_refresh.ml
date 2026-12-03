@@ -373,8 +373,10 @@ let commands () =
         gh_doc_tree ~full_name:"o/r" ~branch:(Some "feat/x y");
         gh_doc_tree ~full_name:"../-X" ~branch:None;
         gh_doc_file ~full_name:"o/r" "docs/../-F x.md";
-        gl_doc_tree ~id:(Some 42) ~full_name:"g/p";
-        gl_doc_tree ~id:None ~full_name:"g/sub/p";
+        gl_doc_tree ~id:(Some 42) ~full_name:"g/p" ();
+        gl_doc_tree ~cursor:(Token "abc_-=") ~id:(Some 42) ~full_name:"g/p" ();
+        gl_doc_tree ~cursor:(Page 3) ~id:(Some 42) ~full_name:"g/p" ();
+        gl_doc_tree ~id:None ~full_name:"g/sub/p" ();
         gl_doc_file ~id:(Some 42) ~full_name:"g/p" ~branch:(Some "main") "docs/a b.md";
       ];
   Alcotest.(check string)

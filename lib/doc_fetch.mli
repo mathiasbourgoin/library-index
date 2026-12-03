@@ -76,6 +76,12 @@ type result = {
       (** Per-repository remarks that are not failures: the manifest cap note
           ({!manifest_note}). *)
   failures : (Commands.purpose * Proc.failure) list;
+  tree_gap : string option;
+      (** Set when the forge tree listing stopped early (a failed page, the
+          {!tree_budget}, GitHub's truncation):
+          ["tree listing incomplete after N pages (reason)"]. The documents of the partial
+          listing are fetched but nothing stored is removed ([keep], [scan], [aliases],
+          [manifest_keep] and [packages] are [None]) and the result is not [complete]. *)
   aliases : string list option;
       (** Package names of the root manifests ({!Manifest.aliases}) and of the packages
           that get a [packages] row ({!Manifest.add_package_names}, at most 200 more) when
@@ -150,7 +156,40 @@ val api_due : full:bool -> target -> bool
 (** [api_due ~full t] is the README rule applied to documents (FR-084): [full], no
     complete API fetch yet, or a [pushed_at] that differs from [docs_pushed_at]. *)
 
+type tree_budget = { max_pages : int; max_seconds : float }
+(** The cap on one repository's forge tree listing: pages fetched and wall-clock seconds.
+*)
+
+val resolve_tree_budget :
+  max_pages:string option -> max_seconds:string option -> tree_budget
+(** The budget from the values of [LIBRARY_INDEX_TREE_MAX_PAGES] (an integer from 1 to
+    100000) and [LIBRARY_INDEX_TREE_MAX_SECONDS] (an integer from 1 to 86400); a missing,
+    malformed or out-of-range value is the default of its field. {!run} reads them from
+    the environment when [tree_budget] is not given. *)
+
+val default_tree_budget : tree_budget
+(** [1000] pages (100,000 entries, GitHub's own recursive-tree limit) and [600.] seconds.
+*)
+
 val run :
-  ?max_manifests:int -> call:Fetch.call -> full:bool -> workers:int -> target -> result
-(** [run ?max_manifests ~call ~full ~workers t] lists and reads [t]'s documents. API file
-    fetches run on at most [workers] threads. Never raises. *)
+  ?max_manifests:int ->
+  ?sleep:(float -> unit) ->
+  ?now:(unit -> float) ->
+  ?tree_budget:tree_budget ->
+  call:Fetch.call ->
+  full:bool ->
+  workers:int ->
+  target ->
+  result
+(** [run ?max_manifests ?sleep ?now ?tree_budget ~call ~full ~workers t] lists and reads
+    [t]'s documents. API file fetches run on at most [workers] threads. Never raises.
+
+    The GitLab tree is listed one page per call ([per_page=100], keyset pagination with
+    [page_token] from the [Link] header; offset [page=N] from [X-Next-Page] when the
+    server ignores keyset), each call under the usual short timeout. A [`Network] page
+    failure is retried twice (1 s, 2 s), a rate limit never. When the response carries
+    [RateLimit-Remaining] at 3 or less, the next page waits for [RateLimit-Reset]. The
+    listing stops at [tree_budget] (a budget stop is recorded as [`Other]); a repeated
+    cursor stops it too. GitLab tree listings are serialized across threads (one at a
+    time). A GitHub tree with [truncated: true] is a partial listing too. See
+    {!result.tree_gap}. [sleep] and [now] default to the real ones. *)

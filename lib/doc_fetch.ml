@@ -33,6 +33,7 @@ type result = {
   capped : bool;
   notes : string list;
   failures : (Commands.purpose * Proc.failure) list;
+  tree_gap : string option;
   aliases : string list option;
   scan : (scan_file list * string list) option;
   manifest_rows : Doc_store.manifest_row list;
@@ -129,6 +130,7 @@ let empty t mode =
     manifest_keep = None;
     attribution = [];
     packages = None;
+    tree_gap = None;
   }
 
 (* Keep documents in selection order while their total stays within the byte cap. *)
@@ -332,23 +334,228 @@ let blob_entries ~id_field items =
       | _ -> None)
     items
 
-let tree ~call t =
-  let run argv parse =
-    match call { Commands.purpose = Doc_tree; argv } with
-    | Error f -> Error f
-    | Ok out -> ( match parse out with Some l -> Ok l | None -> Error `Other)
+(* ---- the forge tree listing: a page at a time, under a budget *)
+
+type tree_budget = { max_pages : int; max_seconds : float }
+
+let default_tree_budget = { max_pages = 1000; max_seconds = 600. }
+let env_tree_max_pages = "LIBRARY_INDEX_TREE_MAX_PAGES"
+let env_tree_max_seconds = "LIBRARY_INDEX_TREE_MAX_SECONDS"
+
+let resolve_tree_budget ~max_pages ~max_seconds =
+  let int_in lo hi = function
+    | Some v -> (
+        match int_of_string_opt (String.trim v) with
+        | Some n when n >= lo && n <= hi -> Some n
+        | _ -> None)
+    | None -> None
   in
-  if t.host = "github" then
-    run (Commands.gh_doc_tree ~full_name:t.full_name ~branch:t.default_branch) (fun out ->
-        match Jsonx.parse out with
-        | Some j -> (
-            match Jsonx.get "tree" j with
-            | `List l -> Some (blob_entries ~id_field:"sha" l)
-            | _ -> None)
-        | None -> None)
+  {
+    max_pages =
+      Option.value (int_in 1 100000 max_pages) ~default:default_tree_budget.max_pages;
+    max_seconds =
+      Option.fold ~none:default_tree_budget.max_seconds ~some:float_of_int
+        (int_in 1 86400 max_seconds);
+  }
+
+let tree_budget_of_env () =
+  resolve_tree_budget
+    ~max_pages:(Sys.getenv_opt env_tree_max_pages)
+    ~max_seconds:(Sys.getenv_opt env_tree_max_seconds)
+
+(* The blobs listed and, when the listing stopped early, why: the failure class and the
+   gap sentence ("tree listing incomplete after N pages (reason)"). *)
+type listing = {
+  entries : (string * string) list;
+  stopped : (Proc.failure * string) option;
+}
+
+let index_from s sub from =
+  let n = String.length s and m = String.length sub in
+  let rec go i =
+    if i + m > n then None else if String.sub s i m = sub then Some i else go (i + 1)
+  in
+  go from
+
+(* [glab api -i] output: a status line, header lines, a blank line, the body. Plain
+   bodies (no status line) have no headers. Header names are lower-cased. *)
+let split_response out =
+  if not (String.starts_with ~prefix:"HTTP/" out) then ([], out)
   else
-    run (Commands.gl_doc_tree ~id:t.gl_id ~full_name:t.full_name) (fun out ->
-        Option.map (blob_entries ~id_field:"id") (Sources.parse_paginated out))
+    let cut =
+      match (index_from out "\r\n\r\n" 0, index_from out "\n\n" 0) with
+      | Some i, Some j when i < j -> Some (i, 4)
+      | Some i, None -> Some (i, 4)
+      | _, Some j -> Some (j, 2)
+      | None, None -> None
+    in
+    match cut with
+    | None -> ([], "")
+    | Some (i, w) ->
+        let head = String.sub out 0 i in
+        let body = String.sub out (i + w) (String.length out - i - w) in
+        let headers =
+          List.filter_map
+            (fun line ->
+              let line = String.trim line in
+              match String.index_opt line ':' with
+              | Some k ->
+                  Some
+                    ( String.lowercase_ascii (String.sub line 0 k),
+                      String.trim (String.sub line (k + 1) (String.length line - k - 1))
+                    )
+              | None -> None)
+            (List.tl (String.split_on_char '\n' head))
+        in
+        (headers, body)
+
+(* The [page_token] parameter (after [?] or [&]) of the [rel="next"] link; only a plain
+   token is accepted, so the next command is built by us, never from a URL the server
+   sent. *)
+let rec find_param part from =
+  match index_from part "page_token=" from with
+  | None -> None
+  | Some i when i > 0 && (part.[i - 1] = '?' || part.[i - 1] = '&') -> Some i
+  | Some i -> find_param part (i + 1)
+
+let next_token headers =
+  match List.assoc_opt "link" headers with
+  | None -> None
+  | Some link ->
+      List.find_map
+        (fun part ->
+          if index_from part "rel=\"next\"" 0 = None then None
+          else
+            match find_param part 0 with
+            | None -> None
+            | Some i ->
+                let start = i + String.length "page_token=" in
+                let stop = ref start in
+                while !stop < String.length part && Commands.token_char part.[!stop] do
+                  incr stop
+                done;
+                if !stop > start then Some (String.sub part start (!stop - start))
+                else None)
+        (String.split_on_char ',' link)
+
+let next_offset_page headers =
+  match List.assoc_opt "x-next-page" headers with
+  | Some v -> (
+      match int_of_string_opt (String.trim v) with
+      | Some n when n > 0 -> Some n
+      | _ -> None)
+  | None -> None
+
+(* How long to wait for the rate-limit window to reopen when few requests remain. *)
+let rate_wait ~now headers =
+  match
+    ( Option.bind (List.assoc_opt "ratelimit-remaining" headers) int_of_string_opt,
+      Option.bind (List.assoc_opt "ratelimit-reset" headers) float_of_string_opt )
+  with
+  | Some remaining, Some reset when remaining <= 3 -> Float.max 0. (reset -. now () +. 1.)
+  | _ -> 0.
+
+let retry_delays = [ 1.; 2. ]
+
+let incomplete pages reason =
+  Printf.sprintf "tree listing incomplete after %d page%s (%s)" pages
+    (if pages = 1 then "" else "s")
+    reason
+
+(* GitLab trees are listed one at a time across threads: with several repositories
+   refreshed in parallel, their pages would otherwise add up against the rate limit (and
+   [RateLimit-Remaining] could not pace them). The budget starts once the lock is held. *)
+let tree_lock = Mutex.create ()
+
+let gl_tree ~call ~sleep ~now ~budget t =
+  Mutex.protect tree_lock @@ fun () ->
+  let started = now () in
+  let fetch cursor =
+    let argv = Commands.gl_doc_tree ~cursor ~id:t.gl_id ~full_name:t.full_name () in
+    (* A timeout or a server error is retried twice with a short backoff; a rate limit
+       never is (the refresh already stops the program for the run). *)
+    let rec go delays =
+      match call { Commands.purpose = Doc_tree; argv } with
+      | Error `Network when delays <> [] ->
+          sleep (List.hd delays);
+          go (List.tl delays)
+      | r -> r
+    in
+    go retry_delays
+  in
+  (* [acc] is reversed: reversed once at the end. *)
+  let rec loop cursor seen pages acc =
+    let finish acc stopped = Ok { entries = List.rev acc; stopped } in
+    let stop f reason = finish acc (Some (f, incomplete pages reason)) in
+    if pages >= budget.max_pages then
+      stop `Other (Printf.sprintf "page budget of %d reached" budget.max_pages)
+    else if now () -. started > budget.max_seconds then
+      stop `Other (Printf.sprintf "time budget of %.0f s reached" budget.max_seconds)
+    else
+      match fetch cursor with
+      | Error `Not_found when pages = 0 -> Error `Not_found
+      | Error f when pages = 0 -> Error f
+      | Error f -> stop f (Proc.describe f)
+      | Ok out -> (
+          let headers, body = split_response out in
+          match Jsonx.parse body with
+          | Some (`List items) -> (
+              let acc = List.rev_append (blob_entries ~id_field:"id" items) acc in
+              let pages = pages + 1 in
+              let next =
+                match next_token headers with
+                | Some tok -> Some (Commands.Token tok)
+                | None -> Option.map (fun n -> Commands.Page n) (next_offset_page headers)
+              in
+              match next with
+              | None -> finish acc None
+              | Some c when List.mem c seen ->
+                  finish acc (Some (`Other, incomplete pages "cursor repeated"))
+              | Some c ->
+                  let wait = rate_wait ~now headers in
+                  if wait > 0. && now () -. started +. wait > budget.max_seconds then
+                    finish acc
+                      (Some
+                         ( `Rate_limit,
+                           incomplete pages
+                             "rate limit window not reopened within the time budget" ))
+                  else (
+                    if wait > 0. then sleep wait;
+                    loop c (c :: seen) pages acc))
+          | _ -> if pages = 0 then Error `Other else stop `Other "unreadable page")
+  in
+  loop Commands.First [] 0 []
+
+let github_limit = "truncated by GitHub: more than 100,000 entries or 7 MB"
+
+let gh_tree ~call t =
+  match
+    call
+      {
+        Commands.purpose = Doc_tree;
+        argv = Commands.gh_doc_tree ~full_name:t.full_name ~branch:t.default_branch;
+      }
+  with
+  | Error f -> Error f
+  | Ok out -> (
+      match Jsonx.parse out with
+      | Some j -> (
+          match Jsonx.get "tree" j with
+          | `List l ->
+              let entries = blob_entries ~id_field:"sha" l in
+              Ok
+                {
+                  entries;
+                  stopped =
+                    (if Jsonx.get "truncated" j = `Bool true then
+                       Some (`Other, incomplete 1 github_limit)
+                     else None);
+                }
+          | _ -> Error `Other)
+      | None -> Error `Other)
+
+let tree ~call ~sleep ~now ~budget t =
+  if t.host = "github" then gh_tree ~call t else gl_tree ~call ~sleep ~now ~budget t
 
 let file_argv t path =
   if t.host = "github" then Commands.gh_doc_file ~full_name:t.full_name path
@@ -538,13 +745,35 @@ let from_entries ~call ~cap ~full ~workers t entries =
       (if package_failures = [] && manifest_failures = [] then Some sel.packages else None);
   }
 
-let from_api ~call ~cap ~full ~workers t =
-  match tree ~call t with
+let from_api ~call ~cap ~full ~workers ~sleep ~now ~budget t =
+  match tree ~call ~sleep ~now ~budget t with
   | Error `Not_found -> empty t From_api (* empty or unreadable tree: no documents *)
   | Error f -> { (empty t From_api) with complete = false; failures = [ (Doc_tree, f) ] }
-  | Ok entries -> from_entries ~call ~cap ~full ~workers t entries
+  | Ok { entries; stopped = None } -> from_entries ~call ~cap ~full ~workers t entries
+  | Ok { entries = []; stopped = Some (f, msg) } ->
+      {
+        (empty t From_api) with
+        complete = false;
+        failures = [ (Doc_tree, f) ];
+        tree_gap = Some msg;
+      }
+  | Ok { entries; stopped = Some (f, msg) } ->
+      (* A partial tree only adds: nothing stored is removed, the run is not complete. *)
+      let r = from_entries ~call ~cap ~full ~workers t entries in
+      {
+        r with
+        keep = None;
+        scan = None;
+        aliases = None;
+        manifest_keep = None;
+        packages = None;
+        complete = false;
+        failures = (Doc_tree, f) :: r.failures;
+        tree_gap = Some msg;
+      }
 
-let run ?max_manifests ~call ~full ~workers t =
+let run ?max_manifests ?(sleep = Unix.sleepf) ?(now = Unix.gettimeofday) ?tree_budget
+    ~call ~full ~workers t =
   let cap =
     resolve_max_manifests ?explicit:max_manifests
       ~env:(Sys.getenv_opt env_max_manifests)
@@ -555,7 +784,10 @@ let run ?max_manifests ~call ~full ~workers t =
     | Some dir -> from_local ~call ~cap t dir
     | None when t.host <> "github" && t.host <> "gitlab" -> empty t No_source
     | None when not (api_due ~full t) -> empty t Not_due
-    | None -> from_api ~call ~cap ~full ~workers t
+    | None ->
+        from_api ~call ~cap ~full ~workers ~sleep ~now
+          ~budget:(match tree_budget with Some b -> b | None -> tree_budget_of_env ())
+          t
   with
   | Unix.Unix_error _ | Sys_error _ | Failure _ | Not_found | Invalid_argument _
   | Yojson.Json_error _

@@ -191,6 +191,9 @@ let gh_tree entries =
       ("truncated", `Bool false);
     ]
 
+let gl_first_page =
+  "projects/42/repository/tree?recursive=true&per_page=100&pagination=keyset"
+
 let file_path fn p = Printf.sprintf "repos/%s/contents/%s" fn p
 let tree_path fn = Printf.sprintf "repos/%s/git/trees/main?recursive=1" fn
 

@@ -35,8 +35,8 @@ val purpose_name : purpose -> string
 val gh : ?paginate:bool -> ?raw:bool -> string -> string array
 (** [gh ?paginate ?raw path] is [gh api -X GET path [--paginate] [-H Accept: raw]]. *)
 
-val glab : ?paginate:bool -> string -> string array
-(** [glab ?paginate path] is [glab api -X GET path [--paginate]]. *)
+val glab : ?paginate:bool -> ?headers:bool -> string -> string array
+(** [glab ?paginate ?headers path] is [glab api -X GET path [--paginate] [-i]]. *)
 
 val segment : string -> string
 (** [segment s] percent-encodes every byte of [s] outside [A-Za-z0-9._~-]; ["."] and
@@ -87,8 +87,22 @@ val gh_doc_file : full_name:string -> string -> string array
 (** [repos/o/r/contents/<path>] with the raw media type; every path segment is encoded
     with {!segment}. *)
 
-val gl_doc_tree : id:int option -> full_name:string -> string array
-(** [projects/<id>/repository/tree?recursive=true&per_page=100] with [--paginate]. *)
+type gl_cursor =
+  | First  (** The first page, keyset pagination. *)
+  | Token of string  (** The [page_token] of a keyset [Link: rel="next"]. *)
+  | Page of int  (** Offset page, for a server that ignores keyset pagination. *)
+
+val token_char : char -> bool
+(** A character of a keyset [page_token]: letters, digits and [_ - = %] (the token is
+    percent-encoded by GitLab). *)
+
+val gl_doc_tree :
+  ?cursor:gl_cursor -> id:int option -> full_name:string -> unit -> string array
+(** One page of
+    [projects/<id>/repository/tree?recursive=true&per_page=100&pagination=keyset] (plus
+    [&page_token=<tok>] or [&page=<n>] by [cursor]), with [-i] so the response carries its
+    headers ([Link], [RateLimit-*]). The caller follows the pages: no [--paginate], so
+    each call is short and a failed page can be retried. *)
 
 val gl_doc_file :
   id:int option -> full_name:string -> branch:string option -> string -> string array

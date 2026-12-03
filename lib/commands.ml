@@ -38,9 +38,11 @@ let gh ?(paginate = false) ?(raw = false) path =
     @ (if paginate then [ "--paginate" ] else [])
     @ if raw then [ "-H"; raw_accept ] else [])
 
-let glab ?(paginate = false) path =
+let glab ?(paginate = false) ?(headers = false) path =
   Array.of_list
-    ([ "glab"; "api"; "-X"; "GET"; path ] @ if paginate then [ "--paginate" ] else [])
+    ([ "glab"; "api"; "-X"; "GET"; path ]
+    @ (if paginate then [ "--paginate" ] else [])
+    @ if headers then [ "-i" ] else [])
 
 let encode ~keep s =
   let b = Buffer.create (String.length s) in
@@ -125,9 +127,24 @@ let gh_doc_file ~full_name path =
   gh ~raw:true
     (Printf.sprintf "%s/contents/%s" (gh_repo_path full_name) (encode_path path))
 
-let gl_doc_tree ~id ~full_name =
-  glab ~paginate:true
-    (gl_project_path ~id ~full_name ^ "/repository/tree?recursive=true&per_page=100")
+type gl_cursor = First | Token of string | Page of int
+
+let token_char c =
+  (match c with 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' -> true | _ -> false)
+  || c = '_' || c = '-' || c = '=' || c = '%'
+
+let gl_doc_tree ?(cursor = First) ~id ~full_name () =
+  let base =
+    gl_project_path ~id ~full_name ^ "/repository/tree?recursive=true&per_page=100"
+  in
+  glab ~headers:true
+    (match cursor with
+    | First -> base ^ "&pagination=keyset"
+    | Token tok ->
+        if tok = "" || not (String.for_all token_char tok) then
+          invalid_arg "gl_doc_tree: bad page token";
+        base ^ "&pagination=keyset&page_token=" ^ tok
+    | Page n -> Printf.sprintf "%s&page=%d" base n)
 
 let gl_doc_file ~id ~full_name ~branch path =
   glab

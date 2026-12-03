@@ -174,7 +174,8 @@ let assert_get (argv : string array) =
           Alcotest.(check bool)
             (shown ^ ": allowed trailing arg " ^ a)
             true
-            (List.mem a [ "--paginate"; "-H"; "Accept: application/vnd.github.raw+json" ]))
+            (List.mem a
+               [ "--paginate"; "-i"; "-H"; "Accept: application/vnd.github.raw+json" ]))
         rest
   | "git" :: "-C" :: _ :: sub ->
       Alcotest.(check bool)
