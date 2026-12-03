@@ -8,6 +8,7 @@ type summary = {
   removed : int;
   scanned : int;
   gaps : string list;
+  notes : string list;
 }
 
 let summary_json s =
@@ -22,6 +23,7 @@ let summary_json s =
       ("removed", `Int s.removed);
       ("api_files_scanned", `Int s.scanned);
       ("gaps", `List (List.map (fun g -> `String g) s.gaps));
+      ("notes", `List (List.map (fun n -> `String n) s.notes));
     ]
 
 let is_dir p = try Sys.is_directory p with Sys_error _ -> false
@@ -70,6 +72,7 @@ type counts = {
   mutable removed : int;
   mutable scanned : int;
   mutable gaps : string list;  (** Reversed. *)
+  mutable notes : string list;  (** Reversed. *)
 }
 
 let stamp_docs db (r : Doc_fetch.result) =
@@ -138,6 +141,11 @@ let record db ~now c (r : Doc_fetch.result) =
   | Not_due -> c.not_due <- c.not_due + 1
   | No_source -> ());
   Option.iter (fun g -> c.gaps <- g :: c.gaps) (gap_of r);
+  List.iter
+    (fun n ->
+      prerr_endline n;
+      c.notes <- n :: c.notes)
+    r.notes;
   match Errors.guard (fun () -> write_one db ~now c r) with
   | Ok () -> ()
   | Error e ->
@@ -158,6 +166,7 @@ let run db ~call ~now ~full ~workers ~file_workers ?key () =
       removed = 0;
       scanned = 0;
       gaps = [];
+      notes = [];
     }
   in
   let purge () =
@@ -188,4 +197,5 @@ let run db ~call ~now ~full ~workers ~file_workers ?key () =
     removed = c.removed;
     scanned = c.scanned;
     gaps = List.rev c.gaps;
+    notes = List.rev c.notes;
   }

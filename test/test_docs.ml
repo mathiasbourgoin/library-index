@@ -513,6 +513,769 @@ let api_docs () =
     (F.docs ctx key);
   F.docs_integrity ctx
 
+(* ------------------------------------------------------------ manifests (US-2) *)
+
+let manifests_paths_tiers =
+  [
+    "dune-project";
+    "a.opam";
+    "b/x.opam";
+    "c/d/y.opam";
+    "dune";
+    "src/dune";
+    "src/deep/dune";
+    "lib/a/dune";
+    "lib/b/dune";
+    "bin/dune";
+    "z/dune";
+    "m/n/o/dune";
+    "p/q/dune";
+    "r/dune";
+    "README.md";
+  ]
+
+let manifests_tier_order () =
+  Alcotest.(check bool)
+    "registry smoke" true
+    (Ocaml_manifest.is_manifest "x/dune-project");
+  let plan = Doc_fetch.manifest_plan ~max_manifests:8 manifests_paths_tiers in
+  Alcotest.check strs "dune-project first, then dune by (depth, path); no opam"
+    [
+      "dune-project";
+      "dune";
+      "bin/dune";
+      "r/dune";
+      "src/dune";
+      "z/dune";
+      "lib/a/dune";
+      "lib/b/dune";
+    ]
+    plan.reads;
+  Alcotest.(check int) "unread" 6 plan.unread;
+  Alcotest.(check (option string))
+    "note" (Some "k: 6 manifests not read (cap 8)")
+    (Doc_fetch.manifest_note ~key:"k" ~max_manifests:8 plan);
+  let plan = Doc_fetch.manifest_plan ~max_manifests:100 manifests_paths_tiers in
+  Alcotest.check strs "all tiers, opam last"
+    [
+      "dune-project";
+      "dune";
+      "bin/dune";
+      "r/dune";
+      "src/dune";
+      "z/dune";
+      "lib/a/dune";
+      "lib/b/dune";
+      "p/q/dune";
+      "src/deep/dune";
+      "m/n/o/dune";
+      "a.opam";
+      "b/x.opam";
+      "c/d/y.opam";
+    ]
+    plan.reads;
+  Alcotest.(check (option string))
+    "cap above the candidates: no note" None
+    (Doc_fetch.manifest_note ~key:"k" ~max_manifests:100 plan);
+  let plan =
+    Doc_fetch.manifest_plan ~max_manifests:100
+      [
+        "dune-project";
+        "web/package.json";
+        "Cargo.toml";
+        "go.mod";
+        "py/pyproject.toml";
+        "x.opam";
+        "dune";
+      ]
+  in
+  Alcotest.check strs "tier 3 after dune, by (depth, path)"
+    [
+      "dune-project";
+      "dune";
+      "Cargo.toml";
+      "go.mod";
+      "py/pyproject.toml";
+      "web/package.json";
+      "x.opam";
+    ]
+    plan.reads
+
+let manifests_dune_only_under_project () =
+  let plan =
+    Doc_fetch.manifest_plan ~max_manifests:100
+      [
+        "app/dune-project";
+        "app/dune";
+        "app/lib/dune";
+        "app/test/dune";
+        "app/examples/dune";
+        "other/dune";
+        "dune";
+        "tools/gen/dune";
+        "app/lib/a.opam";
+      ]
+  in
+  Alcotest.check strs "only under a directory holding a dune-project, not test/examples"
+    [ "app/dune-project"; "app/dune"; "app/lib/dune"; "app/lib/a.opam" ]
+    plan.reads;
+  (* A dune-project that is not read (cap) still qualifies its dune files. *)
+  let plan =
+    Doc_fetch.manifest_plan ~max_manifests:1 [ "app/dune-project"; "app/dune" ]
+  in
+  Alcotest.(check int) "1 candidate unread" 1 plan.unread
+
+let manifests_max_argument_and_env () =
+  let r ?explicit env = Doc_fetch.resolve_max_manifests ?explicit ~env () in
+  Alcotest.(check int) "abc" 600 (r (Some "abc"));
+  Alcotest.(check int) "0" 600 (r (Some "0"));
+  Alcotest.(check int) "100001" 600 (r (Some "100001"));
+  Alcotest.(check int) "padded 5" 5 (r (Some " 5 "));
+  Alcotest.(check int) "100000" 100000 (r (Some "100000"));
+  Alcotest.(check int) "unset" 600 (r None);
+  Alcotest.(check int) "argument wins" 7 (r ~explicit:7 (Some "5"));
+  Alcotest.(check int) "explicit 0 falls back" 600 (r ~explicit:0 (Some "5"));
+  Alcotest.(check int) "explicit negative falls back" 600 (r ~explicit:(-3) None);
+  Unix.putenv "LIBRARY_INDEX_MAX_MANIFESTS" "abc";
+  Alcotest.(check int) "environment read" 600 (Doc_fetch.max_manifests ());
+  Unix.putenv "LIBRARY_INDEX_MAX_MANIFESTS" " 5 ";
+  Alcotest.(check int) "environment read, valid" 5 (Doc_fetch.max_manifests ());
+  Alcotest.(check int) "explicit wins over env" 9 (Doc_fetch.max_manifests ~explicit:9 ());
+  Unix.putenv "LIBRARY_INDEX_MAX_MANIFESTS" ""
+
+(* ------------------------------------------------------------ selection (US-1, US-4) *)
+
+let parsed files =
+  List.filter_map
+    (fun (path, text) -> Result.to_option (Ocaml_manifest.parse ~path text))
+    files
+
+let sel ?(files = []) paths = Doc_select.select ~parsed:(parsed files) paths
+let shown l = List.map (fun (p, k) -> p ^ ":" ^ Doc_select.kind_name k) l
+let pub_lib name = Printf.sprintf "(library (name %s) (public_name %s))" name name
+let internal_lib name = Printf.sprintf "(library (name %s))" name
+
+(* The real path list of the octarizer repository (only manifests, READMEs and root
+   documents), with the dune files that matter copied from it. *)
+let octarizer_paths =
+  [
+    "AGENTS.md";
+    "bin/dune";
+    "bounty_authoring.opam";
+    "bounty_dedup_pure.opam";
+    "bounty_effects.opam";
+    "bounty_findex.opam";
+    "bounty_finding_store.opam";
+    "bounty_gitlab.opam";
+    "bounty_git.opam";
+    "bounty_json.opam";
+    "bounty_linear.opam";
+    "bounty_notarisation.opam";
+    "bounty_notify.opam";
+    "bounty_octarizer_findex.opam";
+    "bounty_octarizer.opam";
+    "bounty_trackers.opam";
+    "checks/dune";
+    "deps/opam-overlay/README.md";
+    "docs/architecture.html";
+    "docs/neighbourhood.svg";
+    "docs/runbook.md";
+    "docs/run-flow.svg";
+    "docs/serve.py";
+    "dune-project";
+    "findex/bin/dune";
+    "findex/cli/dune";
+    "findex/jsoo/dune";
+    "findex/jsoo/README.md";
+    "findex/jsoo/ref/dune";
+    "findex/README.md";
+    "findex/test/dune";
+    "findex/test/golden/README.md";
+    "formal/README.md";
+    "formal/validate/dune";
+    "lib/dune";
+    "libs/authoring/dune";
+    "libs/authoring/README.md";
+    "libs/authoring/test/dune";
+    "libs/dedup_pure/dune";
+    "libs/effects/dune";
+    "libs/effects/README.md";
+    "libs/effects/test/dune";
+    "libs/findex/core/dune";
+    "libs/findex/dune";
+    "libs/findex/README.md";
+    "libs/findex/test/dune";
+    "libs/findex/test/incremental/dune";
+    "libs/finding_store/dune";
+    "libs/finding_store/README.md";
+    "libs/finding_store/test/dune";
+    "libs/finding_store/test/from_octarizer/dune";
+    "libs/git/dune";
+    "libs/gitlab/dune";
+    "libs/gitlab/README.md";
+    "libs/gitlab/test/dune";
+    "libs/git/README.md";
+    "libs/git/test/dune";
+    "libs/json/dune";
+    "libs/json/test/dune";
+    "libs/linear/dune";
+    "libs/linear/README.md";
+    "libs/linear/test/dune";
+    "libs/notarisation/dune";
+    "libs/notarisation/README.md";
+    "libs/notarisation/test/dune";
+    "libs/notarisation/test/from_octarizer/dune";
+    "libs/notarisation/test/from_octarizer/fixtures/contract_storage/README";
+    "libs/notify/dune";
+    "libs/notify/README.md";
+    "libs/notify/test/dune";
+    "libs/trackers/dune";
+    "libs/trackers/README.md";
+    "libs/trackers/test/dune";
+    "README.md";
+    "test/dune";
+    "test/json_dispatch/dune";
+    "test/json_edges/dune";
+    "test/json_findex/dune";
+    "test/json_state/dune";
+    "test/json_traces/dune";
+  ]
+
+let octarizer_files =
+  [
+    ( "dune-project",
+      "(lang dune 3.13)\n\
+       (name bounty_octarizer)\n\
+       (package (name bounty_octarizer))\n\
+       (package (name bounty_octarizer_findex) (allow_empty))\n" );
+    ("libs/git/dune", pub_lib "bounty_git");
+    ("libs/effects/dune", pub_lib "bounty_effects");
+    ("libs/json/dune", pub_lib "bounty_json");
+    ( "libs/dedup_pure/dune",
+      "(library (name octarizer_dedup_pure) (public_name bounty_dedup_pure))" );
+    ("libs/authoring/dune", pub_lib "bounty_authoring");
+    ("libs/finding_store/dune", pub_lib "bounty_finding_store");
+    ("libs/gitlab/dune", pub_lib "bounty_gitlab");
+    ("libs/linear/dune", pub_lib "bounty_linear");
+    ("libs/notarisation/dune", pub_lib "bounty_notarisation");
+    ("libs/notify/dune", pub_lib "bounty_notify");
+    ("libs/trackers/dune", pub_lib "bounty_trackers");
+    ("libs/findex/dune", pub_lib "bounty_findex");
+    ( "libs/findex/core/dune",
+      "(library (name bounty_findex_core) (public_name bounty_findex.core))" );
+    ("lib/dune", "(library (name octarizer) (public_name bounty_octarizer))");
+    ( "findex/bin/dune",
+      "(executable (name main) (public_name octarizer-findex) (package \
+       bounty_octarizer_findex))" );
+    ("findex/cli/dune", "(library (name bounty_findex_cli) (optional))");
+    ( "findex/jsoo/dune",
+      "(executable (name findex_js) (modes js) (enabled_if (= %{profile} jsoo)))" );
+    ( "bin/dune",
+      "(library (name octarizer_app))\n\
+       (executable (name main) (public_name octarizer) (package bounty_octarizer))" );
+  ]
+
+let octarizer_expected =
+  [
+    "README.md:readme";
+    "AGENTS.md:doc";
+    "docs/runbook.md:doc";
+    "findex/README.md:readme";
+    "libs/authoring/README.md:readme";
+    "libs/effects/README.md:readme";
+    "libs/finding_store/README.md:readme";
+    "libs/findex/README.md:readme";
+    "libs/git/README.md:readme";
+    "libs/gitlab/README.md:readme";
+    "libs/linear/README.md:readme";
+    "libs/notarisation/README.md:readme";
+    "libs/notify/README.md:readme";
+    "libs/trackers/README.md:readme";
+  ]
+
+let selection_octarizer () =
+  let got = shown (sel ~files:octarizer_files octarizer_paths) in
+  Alcotest.check strs "package READMEs after the root documents"
+    (List.sort compare octarizer_expected)
+    (List.sort compare got);
+  Alcotest.(check string) "root README first" "README.md:readme" (List.hd got);
+  List.iter
+    (fun p ->
+      Alcotest.(check bool)
+        (p ^ " not retained") false
+        (List.exists (fun g -> String.starts_with ~prefix:(p ^ ":") g) got))
+    [
+      "findex/jsoo/README.md";
+      "deps/opam-overlay/README.md";
+      "formal/README.md";
+      "findex/test/golden/README.md";
+      "libs/notarisation/test/from_octarizer/fixtures/contract_storage/README";
+    ];
+  Alcotest.(check bool)
+    "libs/git/README.md is a Readme" true
+    (List.mem
+       ("libs/git/README.md", Doc_select.Readme)
+       (sel ~files:octarizer_files octarizer_paths))
+
+let selection_executable () =
+  let files =
+    [
+      ("findex/bin/dune", "(executable (name m) (public_name tool) (package p))");
+      ("findex/jsoo/dune", "(executable (name j))");
+    ]
+  in
+  let paths =
+    [
+      "README.md";
+      "findex/bin/dune";
+      "findex/README.md";
+      "findex/jsoo/README.md";
+      "findex/jsoo/dune";
+    ]
+  in
+  Alcotest.check strs "executable README kept, non-ancestor dir excluded"
+    [ "README.md:readme"; "findex/README.md:readme" ]
+    (shown (sel ~files paths));
+  (* EC-16: a public library in findex/jsoo makes its README a package document. *)
+  let files =
+    ("findex/jsoo/dune", pub_lib "jsoo") :: List.remove_assoc "findex/jsoo/dune" files
+  in
+  Alcotest.(check bool)
+    "public library in findex/jsoo" true
+    (List.mem "findex/jsoo/README.md:readme" (shown (sel ~files paths)))
+
+let selection_nearest_readme () =
+  let files = [ ("libs/foo/src/dune", pub_lib "foo") ] in
+  Alcotest.check strs "nearest README walking up; root never a package document"
+    [ "README.md:readme"; "libs/foo/README.md:readme" ]
+    (shown (sel ~files [ "README.md"; "libs/foo/src/dune"; "libs/foo/README.md" ]));
+  Alcotest.check strs "no README below the root: only the root one" [ "README.md:readme" ]
+    (shown (sel ~files [ "README.md"; "libs/foo/src/dune" ]));
+  (* C-1: the first directory up with a README wins, even another package's. *)
+  let files = [ ("a/b/c/dune", pub_lib "c") ] in
+  Alcotest.check strs "another package's README" [ "a/README.md:readme" ]
+    (shown (sel ~files [ "a/README.md"; "a/b/c/dune" ]))
+
+let selection_package_docs () =
+  let files = [ ("libs/foo/dune", pub_lib "foo"); ("libs/bar/dune", pub_lib "bar") ] in
+  let paths =
+    [
+      "libs/foo/dune";
+      "libs/foo/README.md";
+      "libs/foo/docs/guide.md";
+      "libs/foo/docs/sub/deep.md";
+      "libs/foo/docs/img.png";
+      "libs/bar/dune";
+      "libs/bar/docs/orphan.md";
+    ]
+  in
+  Alcotest.check strs "one level only; a README-less package has no docs"
+    [ "libs/foo/README.md:readme"; "libs/foo/docs/guide.md:doc" ]
+    (shown (sel ~files ("libs/foo/README.md" :: paths)))
+
+let selection_internal () =
+  let files = [ ("libs/internal/dune", internal_lib "internal") ] in
+  Alcotest.check strs "internal-only target: no README" [ "README.md:readme" ]
+    (shown (sel ~files [ "README.md"; "libs/internal/dune"; "libs/internal/README.md" ]))
+
+let selection_specs_formal () =
+  let files =
+    [
+      ("specs/x/dune", pub_lib "x");
+      ("formal/y/dune", pub_lib "y");
+      ("libs/z/dune", pub_lib "z");
+      ("libs/z/specs/dune", pub_lib "zs");
+    ]
+  in
+  let paths =
+    [
+      "README.md";
+      "specs/x/dune";
+      "specs/x/README.md";
+      "specs/x/docs/a.md";
+      "formal/y/dune";
+      "formal/y/README.md";
+      "libs/z/dune";
+      "libs/z/README.md";
+      "libs/z/specs/dune";
+      "libs/z/specs/README.md";
+      "docs/guide.md";
+    ]
+  in
+  Alcotest.check strs "specs and formal segments excluded, root docs/ unchanged"
+    [ "README.md:readme"; "docs/guide.md:doc"; "libs/z/README.md:readme" ]
+    (shown (sel ~files paths))
+
+let selection_anchors () =
+  let web = ("web/package.json", {|{"name":"webapp","main":"index.js"}|}) in
+  let opam = ("opam/pkg.opam", "opam-version: \"2.0\"\nsynopsis: \"x\"\n") in
+  let paths =
+    [
+      "README.md"; "web/package.json"; "web/README.md"; "opam/pkg.opam"; "opam/README.md";
+    ]
+  in
+  Alcotest.check strs "package.json anchors; *.opam does not"
+    [ "README.md:readme"; "web/README.md:readme" ]
+    (shown (sel ~files:[ web; opam ] paths));
+  Alcotest.check strs "root package" [ "README.md:readme" ]
+    (shown
+       (sel
+          ~files:[ ("package.json", {|{"name":"rootpkg","main":"i.js"}|}) ]
+          [ "README.md"; "package.json" ]));
+  Alcotest.check strs "root dune target" [ "README.md:readme" ]
+    (shown (sel ~files:[ ("dune", pub_lib "r") ] [ "README.md"; "dune" ]))
+
+let selection_dedup_rank () =
+  let files =
+    [ ("libs/foo/dune", pub_lib "foo"); ("libs/foo/sub/dune", pub_lib "sub") ]
+  in
+  let paths =
+    [
+      "libs/foo/dune";
+      "libs/foo/sub/dune";
+      "libs/foo/readme.md";
+      "libs/foo/README.rst";
+      "libs/foo/README.md";
+      "libs/foo/README.md";
+      "libs/foo/docs/a.md";
+    ]
+  in
+  let got = shown (sel ~files paths) in
+  Alcotest.(check int) "each path once" 2 (List.length got);
+  Alcotest.(check bool)
+    "best-ranked name (readme.md and README.md tie, then by path)" true
+    (List.mem "libs/foo/README.md:readme" got && List.mem "libs/foo/docs/a.md:doc" got);
+  let files = [ ("a/dune", pub_lib "a") ] in
+  Alcotest.check strs "mixed-case name" [ "a/ReadMe.MD:readme" ]
+    (shown (sel ~files [ "a/dune"; "a/ReadMe.MD" ]));
+  Alcotest.check strs "extension-less README outside the root" [ "a/README:readme" ]
+    (shown (sel ~files [ "a/dune"; "a/README" ]));
+  Alcotest.(check bool)
+    "extension-less is Markdown" true
+    (Doc_select.format "a/README" = Doc_select.Markdown);
+  (* The same path as a root document and as a package README: kept once. *)
+  Alcotest.check strs "root docs/ and package README overlap" [ "docs/foo/README.md:doc" ]
+    (shown
+       (sel
+          ~files:[ ("docs/foo/dune", pub_lib "f") ]
+          [ "docs/foo/dune"; "docs/foo/README.md" ]))
+
+let selection_merge_order () =
+  let files =
+    [
+      ("dune-project", "(lang dune 3.13)\n(package (name a))\n(package (name b))\n");
+      ("a/dune", "(library (name a) (public_name a))");
+      ("b/dune", "(library (name b) (package b))");
+      ("c/dune", "(library (name c))");
+      ("a/a.opam", "opam-version: \"2.0\"\n");
+    ]
+  in
+  let paths =
+    List.map fst files @ [ "README.md"; "a/README.md"; "b/README.md"; "c/README.md" ]
+  in
+  let expected = [ "README.md:readme"; "a/README.md:readme"; "b/README.md:readme" ] in
+  Alcotest.check strs "each target keeps its own dir; internal targets do not anchor"
+    expected
+    (shown (sel ~files paths));
+  Alcotest.check strs "read order does not change the anchors" expected
+    (shown (Doc_select.select ~parsed:(List.rev (parsed files)) paths))
+
+let selection_unchanged () =
+  let paths =
+    [
+      "README.md";
+      "docs/a.md";
+      "CHANGELOG.md";
+      "NOTES.md";
+      "src/x.ml";
+      "libs/foo/README.md";
+    ]
+  in
+  Alcotest.check strs "no non-root manifest, no anchor: as before"
+    (shown (Doc_select.select paths))
+    (shown (sel paths));
+  Alcotest.check strs "values"
+    [ "README.md:readme"; "docs/a.md:doc"; "NOTES.md:doc" ]
+    (shown (sel paths))
+
+let selection_api_fallback () =
+  let files = [ ("libs/foo/dune", pub_lib "foo") ] in
+  let paths =
+    [
+      "README.md";
+      "src/x.mli";
+      "libs/foo/dune";
+      "libs/foo/README.md";
+      "libs/foo/docs/g.md";
+    ]
+  in
+  Alcotest.check strs "fallback kept, package documents added"
+    [
+      "README.md:readme";
+      "libs/foo/README.md:readme";
+      "libs/foo/docs/g.md:doc";
+      "src/x.mli:api";
+    ]
+    (shown (Doc_select.select ~language:"OCaml" ~parsed:(parsed files) paths))
+
+let selection_api_fallback_cap () =
+  let mlis = List.init 250 (fun i -> Printf.sprintf "src/m%03d.mli" i) in
+  let files = [ ("libs/a/dune", pub_lib "a"); ("libs/b/dune", pub_lib "b") ] in
+  let paths =
+    ("README.md" :: mlis)
+    @ [ "libs/a/dune"; "libs/a/README.md"; "libs/b/dune"; "libs/b/README.md" ]
+  in
+  let got = Doc_select.select ~language:"OCaml" ~parsed:(parsed files) paths in
+  Alcotest.(check int) "200" 200 (List.length got);
+  Alcotest.check strs "package READMEs kept before the API files"
+    [
+      "README.md:readme";
+      "libs/a/README.md:readme";
+      "libs/b/README.md:readme";
+      "src/m000.mli:api";
+    ]
+    (List.filteri (fun i _ -> i < 4) (shown got))
+
+let selection_cap_order () =
+  let root_docs n = List.init n (fun i -> Printf.sprintf "N%03d.md" i) in
+  let files = [ ("libs/foo/dune", pub_lib "foo") ] in
+  let paths =
+    ("README.md" :: root_docs 250) @ [ "libs/foo/dune"; "libs/foo/README.md" ]
+  in
+  let got = sel ~files paths in
+  Alcotest.(check int) "at most 200" 200 (List.length got);
+  Alcotest.(check string) "root README first" "README.md" (fst (List.hd got));
+  Alcotest.(check bool)
+    "package README cut off by the cap, root documents first" false
+    (List.mem_assoc "libs/foo/README.md" got);
+  let paths =
+    ("README.md" :: root_docs 196)
+    @ [
+        "libs/foo/dune";
+        "libs/foo/README.md";
+        "libs/foo/docs/a.md";
+        "libs/foo/docs/b.md";
+        "libs/foo/docs/c.md";
+      ]
+  in
+  let got = sel ~files paths in
+  Alcotest.(check int) "200" 200 (List.length got);
+  Alcotest.check strs "tail: package README then its docs, in order"
+    [ "libs/foo/README.md"; "libs/foo/docs/a.md"; "libs/foo/docs/b.md" ]
+    (List.filteri (fun i _ -> i >= 197) (List.map fst got))
+
+(* ------------------------------------------------------------ manifests through refresh *)
+
+let with_cap n f =
+  Unix.putenv "LIBRARY_INDEX_MAX_MANIFESTS" (string_of_int n);
+  Fun.protect ~finally:(fun () -> Unix.putenv "LIBRARY_INDEX_MAX_MANIFESTS" "") f
+
+let calls_to forge path =
+  List.length (List.filter (fun a -> Fake_forge.key_of a = path) (Fake_forge.calls forge))
+
+let docs_pushed ctx key =
+  Option.join
+    (Db.query_one ctx.Ctx.db "SELECT docs_pushed_at FROM repos WHERE key = ?"
+       [ Db.text key ]
+       (fun r -> Db.to_string_opt r.(0)))
+
+let manifests_remote_outside_budget () =
+  let ctx = empty_ctx () in
+  let fn = "example-user/mono" in
+  let key = F.insert_repo ctx ~owner:"example-user" "mono" in
+  let forge = Fake_forge.create () in
+  let docs = List.init 100 (fun i -> Printf.sprintf "docs/%03d.md" i) in
+  let pkgs = List.init 10 (fun i -> Printf.sprintf "pk%d/package.json" i) in
+  Fake_forge.json forge (F.tree_path fn)
+    (F.gh_tree (List.map (fun p -> (p, "b" ^ p)) (docs @ pkgs)));
+  List.iter
+    (fun p -> Fake_forge.ok forge (F.file_path fn p) ("## " ^ p ^ "\n\ntext\n"))
+    docs;
+  List.iteri
+    (fun i p ->
+      Fake_forge.ok forge (F.file_path fn p)
+        (Printf.sprintf {|{"name":"pk%d","main":"i.js"}|} i))
+    pkgs;
+  let env = Fake_forge.env forge in
+  ignore (F.ingest ctx env);
+  Alcotest.(check int)
+    "60 document fetches" 60
+    (F.file_calls_matching forge "/contents/docs/");
+  List.iter
+    (fun p ->
+      Alcotest.(check int) (p ^ " read once") 1 (calls_to forge (F.file_path fn p)))
+    pkgs;
+  Alcotest.(check int) "60 documents stored" 60 (doc_count ctx key);
+  (* A complete run (everything fetched) is not due again: no tree, no manifest call. *)
+  let ctx = empty_ctx () in
+  let fn = "example-user/small" in
+  let _key = F.insert_repo ctx ~owner:"example-user" "small" in
+  let forge = Fake_forge.create () in
+  Fake_forge.json forge (F.tree_path fn)
+    (F.gh_tree (List.map (fun p -> (p, "b" ^ p)) ("README.md" :: pkgs)));
+  Fake_forge.ok forge (F.file_path fn "README.md") "# R\n\nr\n";
+  List.iter
+    (fun p -> Fake_forge.ok forge (F.file_path fn p) {|{"name":"x","main":"i.js"}|})
+    pkgs;
+  let env = Fake_forge.env forge in
+  ignore (F.ingest ctx env);
+  Alcotest.(check int) "10 manifest calls" 10 (F.file_calls_matching forge "package.json");
+  Fake_forge.reset_log forge;
+  let s = F.ingest ctx env in
+  Alcotest.(check int) "not due" 1 s.not_due;
+  Alcotest.(check int) "no call at all" 0 (List.length (Fake_forge.calls forge))
+
+let manifests_cap_complete () =
+  let ctx = empty_ctx () in
+  let fn = "example-user/capped" in
+  let key = F.insert_repo ctx ~owner:"example-user" "capped" in
+  let forge = Fake_forge.create () in
+  let pkgs = List.init 5 (fun i -> Printf.sprintf "pk%d/package.json" i) in
+  Fake_forge.json forge (F.tree_path fn)
+    (F.gh_tree
+       (List.map (fun p -> (p, "b" ^ p)) (("README.md" :: pkgs) @ [ "pk0/README.md" ])));
+  Fake_forge.ok forge (F.file_path fn "README.md") "# Root\n\nr\n";
+  Fake_forge.ok forge (F.file_path fn "pk0/README.md") "# Pk0\n\np\n";
+  List.iteri
+    (fun i p ->
+      Fake_forge.ok forge (F.file_path fn p)
+        (Printf.sprintf {|{"name":"pk%d","main":"i.js"}|} i))
+    pkgs;
+  let s = with_cap 3 (fun () -> F.ingest ctx (Fake_forge.env forge)) in
+  Alcotest.check strs "no gap" [] s.gaps;
+  Alcotest.check strs "note" [ key ^ ": 2 manifests not read (cap 3)" ] s.notes;
+  Alcotest.(check int) "3 manifest reads" 3 (F.file_calls_matching forge "package.json");
+  Alcotest.(check (option string))
+    "timestamped: complete run" (Some "2026-10-01T00:00:00Z") (docs_pushed ctx key);
+  Alcotest.(check bool)
+    "notes in the summary JSON" true
+    (match Doc_refresh.summary_json s with
+    | `Assoc l ->
+        List.assoc_opt "notes" l
+        = Some (`List [ `String (key ^ ": 2 manifests not read (cap 3)") ])
+    | _ -> false);
+  Alcotest.(check (list (triple string string string)))
+    "package README retained"
+    [ ("README.md", "readme", "api"); ("pk0/README.md", "readme", "api") ]
+    (F.docs ctx key)
+
+let manifests_parity () =
+  let files =
+    [
+      ("README.md", "# Root\n\nr\n");
+      ("libs/foo/dune", "(library (name foo) (public_name foo))");
+      ("libs/foo/README.md", "# Foo\n\nfoo\n");
+      ("libs/foo/docs/guide.md", "## Guide\n\ng\n");
+      ("libs/foo/docs/sub/deep.md", "## Deep\n\nd\n");
+      ("dune-project", "(lang dune 3.13)\n(package (name foo))\n");
+      ("web/package.json", {|{"name":"webapp","main":"i.js"}|});
+      ("web/README.md", "# Web\n\nw\n");
+      ("py3/pyvenv.cfg", "home = /usr\n");
+      ("py3/README.md", "# Venv\n\nv\n");
+      ("third_party/lib/dune", "(library (name tp) (public_name tp))");
+      ("third_party/lib/README.md", "# TP\n\nt\n");
+      ("specs/x/dune", "(library (name sx) (public_name sx))");
+      ("specs/x/README.md", "# Spec\n\ns\n");
+    ]
+  in
+  let run_local () =
+    let ctx = empty_ctx () in
+    let dir = temp_dir () in
+    F.git_checkout dir files;
+    let key = F.insert_repo ctx ~host:"local" ~owner:"" ~local_dir:dir "parity" in
+    let s = with_cap 3 (fun () -> F.ingest ctx (F.mixed_env (Fake_forge.create ()))) in
+    (s, F.docs ctx key, key)
+  in
+  let run_remote () =
+    let ctx = empty_ctx () in
+    let fn = "example-user/parity" in
+    let key = F.insert_repo ctx ~owner:"example-user" "parity" in
+    let forge = Fake_forge.create () in
+    Fake_forge.json forge (F.tree_path fn)
+      (F.gh_tree (List.map (fun (p, _) -> (p, "b" ^ p)) files));
+    List.iter (fun (p, t) -> Fake_forge.ok forge (F.file_path fn p) t) files;
+    let s = with_cap 3 (fun () -> F.ingest ctx (Fake_forge.env forge)) in
+    (s, F.docs ctx key, key)
+  in
+  let sl, dl, kl = run_local () and sr, dr, kr = run_remote () in
+  let strip key n =
+    String.sub n (String.length key) (String.length n - String.length key)
+  in
+  Alcotest.check strs "same note"
+    (List.map (strip kl) sl.notes)
+    (List.map (strip kr) sr.notes);
+  Alcotest.(check bool) "a note was produced" true (sl.notes <> []);
+  Alcotest.(check (list (pair string string)))
+    "same documents"
+    (List.map (fun (p, k, _) -> (p, k)) dl)
+    (List.map (fun (p, k, _) -> (p, k)) dr);
+  let paths = List.map (fun (p, _, _) -> p) dl in
+  Alcotest.(check bool) "package README" true (List.mem "libs/foo/README.md" paths);
+  Alcotest.(check bool) "package doc" true (List.mem "libs/foo/docs/guide.md" paths);
+  Alcotest.(check bool) "no deep doc" false (List.mem "libs/foo/docs/sub/deep.md" paths);
+  Alcotest.(check bool) "no venv README" false (List.mem "py3/README.md" paths);
+  Alcotest.(check bool)
+    "no third_party README" false
+    (List.mem "third_party/lib/README.md" paths);
+  Alcotest.(check bool) "no specs README" false (List.mem "specs/x/README.md" paths)
+
+let manifests_not_found_and_parse_errors () =
+  let ctx = empty_ctx () in
+  let fn = "example-user/flaky" in
+  let key = F.insert_repo ctx ~owner:"example-user" "flaky" in
+  let forge = Fake_forge.create () in
+  let pkgs = [ "a/package.json"; "b/package.json"; "c/package.json"; "d/package.json" ] in
+  Fake_forge.json forge (F.tree_path fn)
+    (F.gh_tree (List.map (fun p -> (p, "b" ^ p)) ("README.md" :: pkgs)));
+  Fake_forge.ok forge (F.file_path fn "README.md") "# R\n\nr\n";
+  Fake_forge.ok forge (F.file_path fn "a/package.json") {|{"name":"a","main":"i.js"}|};
+  Fake_forge.ok forge (F.file_path fn "b/package.json") "{{ not json";
+  (* c/package.json is not found (the fake forge answers Not_found). *)
+  Fake_forge.ok forge (F.file_path fn "d/package.json") {|{"name":"d","main":"i.js"}|};
+  let s = with_cap 3 (fun () -> F.ingest ctx (Fake_forge.env forge)) in
+  Alcotest.check strs "no gap" [] s.gaps;
+  Alcotest.check strs "a read that finds nothing counts toward the cap"
+    [ key ^ ": 1 manifests not read (cap 3)" ]
+    s.notes;
+  Alcotest.(check int) "d never read" 0 (calls_to forge (F.file_path fn "d/package.json"));
+  Alcotest.(check (option string))
+    "complete" (Some "2026-10-01T00:00:00Z") (docs_pushed ctx key)
+
+let refresh_manifest_failure () =
+  let ctx = empty_ctx () in
+  let fn = "example-user/broken" in
+  let key = F.insert_repo ctx ~owner:"example-user" "broken" in
+  let forge = Fake_forge.create () in
+  let tree extra =
+    F.gh_tree
+      (List.map (fun p -> (p, "b" ^ p)) ([ "README.md"; "web/package.json" ] @ extra))
+  in
+  Fake_forge.json forge (F.tree_path fn) (tree [ "web/README.md" ]);
+  Fake_forge.ok forge (F.file_path fn "README.md") "# R\n\nr\n";
+  Fake_forge.ok forge (F.file_path fn "web/README.md") "# Web\n\nw\n";
+  Fake_forge.ok forge (F.file_path fn "web/package.json") {|{"name":"web","main":"i.js"}|};
+  let s = F.ingest ctx (Fake_forge.env forge) in
+  Alcotest.check strs "first run clean" [] s.gaps;
+  Alcotest.(check int) "two documents" 2 (doc_count ctx key);
+  (* New push: the tree no longer lists web/README.md and the manifest read fails. *)
+  Fake_forge.json forge (F.tree_path fn) (tree []);
+  Fake_forge.fail forge (F.file_path fn "web/package.json") `Network;
+  Db.run ctx.db "UPDATE repos SET pushed_at = '2026-10-02T00:00:00Z' WHERE key = ?"
+    [ Db.text key ];
+  let s = F.ingest ctx (Fake_forge.env forge) in
+  Alcotest.check strs "existing gap text"
+    [ key ^ ": docs docs-file failed (network); previous documents kept" ]
+    s.gaps;
+  Alcotest.(check int) "no document removed in that run" 2 (doc_count ctx key);
+  Alcotest.(check (option string))
+    "not stamped (complete=false)" (Some "2026-10-01T00:00:00Z") (docs_pushed ctx key);
+  (* Retried next run: the manifest answers again, the stale document goes. *)
+  Fake_forge.ok forge (F.file_path fn "web/package.json") {|{"name":"web","main":"i.js"}|};
+  let s = F.ingest ctx (Fake_forge.env forge) in
+  Alcotest.check strs "retried, clean" [] s.gaps;
+  Alcotest.(check int)
+    "web/README.md removed once the manifests are read" 1 (doc_count ctx key)
+
 let () =
   run "docs"
     [
@@ -526,4 +1289,46 @@ let () =
       ("mli-fallback", [ Alcotest.test_case "AC-22" `Quick mli_fallback ]);
       ("gating", [ Alcotest.test_case "AC-23" `Quick gating ]);
       ("api-docs", [ Alcotest.test_case "AC-26" `Quick api_docs ]);
+      ( "selection: package READMEs on octarizer fixture",
+        [ Alcotest.test_case "case" `Quick selection_octarizer ] );
+      ( "selection: public executable README, non-ancestor dir excluded",
+        [ Alcotest.test_case "case" `Quick selection_executable ] );
+      ( "selection: nearest README walking up, never root",
+        [ Alcotest.test_case "case" `Quick selection_nearest_readme ] );
+      ( "selection: package docs one level only",
+        [ Alcotest.test_case "case" `Quick selection_package_docs ] );
+      ( "selection: internal-only target has no README",
+        [ Alcotest.test_case "case" `Quick selection_internal ] );
+      ( "selection: specs and formal segments excluded",
+        [ Alcotest.test_case "case" `Quick selection_specs_formal ] );
+      ( "selection: anchors from package.json, not opam, not root",
+        [ Alcotest.test_case "case" `Quick selection_anchors ] );
+      ( "selection: dedup, README ranking, case, extension-less",
+        [ Alcotest.test_case "case" `Quick selection_dedup_rank ] );
+      ( "selection: merge in read order keeps target dirs",
+        [ Alcotest.test_case "case" `Quick selection_merge_order ] );
+      ( "selection: repository without sub-packages unchanged",
+        [ Alcotest.test_case "case" `Quick selection_unchanged ] );
+      ( "selection: Api fallback kept with package README",
+        [ Alcotest.test_case "case" `Quick selection_api_fallback ] );
+      ( "selection: Api fallback files come after package documents under the cap",
+        [ Alcotest.test_case "case" `Quick selection_api_fallback_cap ] );
+      ( "selection: 200 cap and ordering",
+        [ Alcotest.test_case "case" `Quick selection_cap_order ] );
+      ( "manifests: tier order and cap note",
+        [ Alcotest.test_case "tiers" `Quick manifests_tier_order ] );
+      ( "manifests: dune only under dune-project",
+        [ Alcotest.test_case "dune" `Quick manifests_dune_only_under_project ] );
+      ( "manifests: max_manifests argument and env parsing",
+        [ Alcotest.test_case "max" `Quick manifests_max_argument_and_env ] );
+      ( "manifests: remote reads outside max_api_fetches, only when due",
+        [ Alcotest.test_case "case" `Quick manifests_remote_outside_budget ] );
+      ( "manifests: cap hit is a complete run",
+        [ Alcotest.test_case "case" `Quick manifests_cap_complete ] );
+      ( "manifests: local and remote parity",
+        [ Alcotest.test_case "case" `Quick manifests_parity ] );
+      ( "manifests: not found and parse errors counted, ignored",
+        [ Alcotest.test_case "case" `Quick manifests_not_found_and_parse_errors ] );
+      ( "refresh: manifest read failure gives gap and no deletion",
+        [ Alcotest.test_case "case" `Quick refresh_manifest_failure ] );
     ]

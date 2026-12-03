@@ -725,6 +725,138 @@ let aliases_kept_on_failure () =
              [ Db.text key ]
              (fun r -> Db.to_string_opt r.(0)))))
 
+(* ------------------------------------------------------------ exclusions (US-3) *)
+
+let venv_paths =
+  [
+    "x/.venv/lib/pyproject.toml";
+    "third_party/foo/dune";
+    "node_modules/a/package.json";
+    "py3/pyvenv.cfg";
+    "py3/lib/site/pkg/pyproject.toml";
+    "py3x/pyproject.toml";
+    "env/pyproject.toml";
+    "lib/foo/dune";
+    "pyvenv.cfg";
+    "README.md";
+  ]
+
+let exclusions_segments () =
+  List.iter
+    (fun p -> Alcotest.(check bool) (p ^ " skipped") true (Api_item.skipped p))
+    [
+      "x/.venv/lib/pyproject.toml";
+      "third_party/foo/dune";
+      "node_modules/a/package.json";
+      "a/Third-Party/b/dune";
+      "a/site-packages/x/pyproject.toml";
+      "deps/opam-overlay/README.md";
+      "a/fixtures/b/dune";
+      "a/.claude/x/dune";
+      "example/demo/dune";
+      "lib/Example/README.md";
+    ];
+  Alcotest.(check bool)
+    "the file name itself is not a segment" false (Api_item.skipped "lib/deps");
+  Alcotest.check strs "only these are read"
+    [ "dune-project"; "lib/foo/dune"; "env/pyproject.toml"; "py3x/pyproject.toml" ]
+    (Doc_fetch.manifest_plan ~max_manifests:100
+       [
+         "dune-project";
+         "x/.venv/lib/pyproject.toml";
+         "third_party/foo/dune";
+         "node_modules/a/package.json";
+         "lib/foo/dune";
+         "py3x/pyproject.toml";
+         "env/pyproject.toml";
+       ])
+      .reads
+
+let exclusions_pyvenv () =
+  let kept = Doc_fetch.drop_venvs venv_paths in
+  Alcotest.check strs "read order after the filter"
+    [ "dune-project"; "lib/foo/dune"; "env/pyproject.toml"; "py3x/pyproject.toml" ]
+    (Doc_fetch.manifest_plan ~max_manifests:100 ("dune-project" :: kept)).reads;
+  Alcotest.(check bool)
+    "py3/lib dropped" false
+    (List.mem "py3/lib/site/pkg/pyproject.toml" kept);
+  Alcotest.(check bool) "the marker itself dropped" false (List.mem "py3/pyvenv.cfg" kept);
+  Alcotest.(check bool)
+    "py3x kept (prefix is a directory)" true
+    (List.mem "py3x/pyproject.toml" kept);
+  Alcotest.(check bool) "env kept" true (List.mem "env/pyproject.toml" kept);
+  Alcotest.(check bool) "lib/foo/dune kept" true (List.mem "lib/foo/dune" kept);
+  Alcotest.(check bool)
+    "root marker ignored, repository not dropped" true
+    (List.mem "pyvenv.cfg" kept && List.mem "README.md" kept);
+  Alcotest.check strs "root marker alone"
+    [ "pyvenv.cfg"; "pkg/pyproject.toml" ]
+    (Doc_fetch.drop_venvs [ "pyvenv.cfg"; "pkg/pyproject.toml" ]);
+  (* Local and remote read the same filtered list: a local checkout of the same paths
+     yields the same documents as the forge tree. *)
+  let tree =
+    List.map (fun p -> (p, "b" ^ p)) [ "README.md"; "py3/pyvenv.cfg"; "py3/README.md" ]
+  in
+  let fn = "example-user/venv" in
+  let forge = Fake_forge.create () in
+  let ctx = empty_ctx () in
+  let key = F.insert_repo ctx ~owner:"example-user" "venv" in
+  Fake_forge.json forge (F.tree_path fn) (F.gh_tree tree);
+  Fake_forge.ok forge (F.file_path fn "README.md") "# V\n\nhi\n";
+  Fake_forge.ok forge (F.file_path fn "py3/README.md") "# Venv\n\nnot docs\n";
+  ignore (F.ingest ctx (Fake_forge.env forge));
+  Alcotest.(check (list (triple string string string)))
+    "remote: nothing under the venv"
+    [ ("README.md", "readme", "api") ]
+    (F.docs ctx key)
+
+let exclusions_api_paths () =
+  let paths = [ "src/a.mli"; "third_party/x.mli"; "deps/y.mli" ] in
+  Alcotest.check strs "OCaml extractor skips third_party" [ "src/a.mli" ]
+    (Doc_select.api_paths ~language:"OCaml" paths);
+  (* A file stored by an earlier refresh is removed, with its items, on the next one. *)
+  let ctx = empty_ctx () in
+  let key = F.insert_repo ctx ~owner:"example-user" "vend" in
+  let fn = "example-user/vend" in
+  let repo_id =
+    Option.get
+      (Option.join
+         (Db.query_one ctx.db "SELECT id FROM repos WHERE key = ?"
+            [ Db.text key ]
+            (fun r -> Db.to_int_opt r.(0))))
+  in
+  let stale = "(** X. *)\nval x : int\n" in
+  ignore
+    (Api_store.write_file ctx.db ~repo_id ~path:"third_party/x.mli" ~text:stale
+       ~blob_sha:None);
+  let files () =
+    Db.query ctx.db "SELECT path FROM api_files WHERE repo_id = ? ORDER BY path"
+      [ Db.int repo_id ]
+      (fun r -> Option.value (Db.to_string_opt r.(0)) ~default:"")
+  in
+  Alcotest.check strs "stored before" [ "third_party/x.mli" ] (files ());
+  let forge = Fake_forge.create () in
+  Fake_forge.json forge (F.tree_path fn)
+    (F.gh_tree [ ("src/a.mli", "a1"); ("third_party/x.mli", "x1") ]);
+  Fake_forge.ok forge (F.file_path fn "src/a.mli") "(** A. *)\nval a : int\n";
+  Fake_forge.ok forge (F.file_path fn "third_party/x.mli") stale;
+  ignore (F.ingest ctx (Fake_forge.env forge));
+  Alcotest.check strs "removed on the next refresh" [ "src/a.mli" ] (files ());
+  Alcotest.(check bool)
+    "third_party never fetched" false
+    (Fake_forge.called forge (F.file_path fn "third_party/x.mli"))
+
+let exclusions_kept () =
+  List.iter
+    (fun p -> Alcotest.(check bool) (p ^ " not excluded") false (Api_item.skipped p))
+    [
+      ".github/workflows/ci.yml";
+      "cache/foo/dune";
+      ".circleci/config.yml";
+      "src/vendored/x.ml";
+    ];
+  Alcotest.(check bool) ".cache excluded" true (Api_item.skipped ".cache/foo/dune")
+
 let () =
   run "extract"
     [
@@ -743,6 +875,14 @@ let () =
           Alcotest.test_case "C, Quint and Rocq" `Quick extras;
           Alcotest.test_case "through the store" `Quick extras_store;
         ] );
+      ( "exclusions: venv, third_party, node_modules",
+        [ Alcotest.test_case "segments" `Quick exclusions_segments ] );
+      ( "exclusions: pyvenv.cfg marker prefix",
+        [ Alcotest.test_case "marker" `Quick exclusions_pyvenv ] );
+      ( "exclusions: third_party mli excluded from api_paths",
+        [ Alcotest.test_case "api_paths" `Quick exclusions_api_paths ] );
+      ( "exclusions: .github and cache kept",
+        [ Alcotest.test_case "kept" `Quick exclusions_kept ] );
       ( "aliases",
         [
           Alcotest.test_case "package names" `Quick aliases;

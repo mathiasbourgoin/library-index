@@ -30,6 +30,7 @@ type result = {
   keep : string list option;
   complete : bool;
   capped : bool;
+  notes : string list;
   failures : (Commands.purpose * Proc.failure) list;
   aliases : string list option;
   scan : (scan_file list * string list) option;
@@ -37,6 +38,67 @@ type result = {
 
 let max_repo_bytes = 4 * 1024 * 1024
 let max_api_fetches = 60
+let default_max_manifests = 600
+let env_max_manifests = "LIBRARY_INDEX_MAX_MANIFESTS"
+
+let resolve_max_manifests ?explicit ~env () =
+  match explicit with
+  | Some n when n >= 1 -> n
+  | Some _ -> default_max_manifests
+  | None -> (
+      match Option.bind env (fun v -> int_of_string_opt (String.trim v)) with
+      | Some n when n >= 1 && n <= 100_000 -> n
+      | _ -> default_max_manifests)
+
+let max_manifests ?explicit () =
+  resolve_max_manifests ?explicit ~env:(Sys.getenv_opt env_max_manifests) ()
+
+type manifest_plan = { reads : string list; unread : int }
+
+let dir_of p =
+  match String.rindex_opt p '/' with Some i -> String.sub p 0 i | None -> "."
+
+let depth p = List.length (String.split_on_char '/' p) - 1
+
+(* 1 dune-project, 2 dune, 3 package.json/Cargo.toml/pyproject.toml/go.mod, 4 *.opam. *)
+let tier p =
+  match Filename.basename p with
+  | "dune-project" -> 1
+  | "dune" -> 2
+  | b when Filename.check_suffix b ".opam" -> 4
+  | _ -> 3
+
+let manifest_plan ~max_manifests paths =
+  let paths = List.sort_uniq compare paths in
+  let project_dirs = Hashtbl.create 16 in
+  List.iter
+    (fun p ->
+      if Filename.basename p = "dune-project" then
+        Hashtbl.replace project_dirs (dir_of p) ())
+    paths;
+  let rec under_project d =
+    Hashtbl.mem project_dirs d || (d <> "." && under_project (dir_of d))
+  in
+  let candidate p =
+    Ocaml_manifest.is_manifest p
+    && (not (Api_item.skipped p))
+    && (tier p <> 2 || under_project (dir_of p))
+  in
+  let ordered =
+    List.filter candidate paths
+    |> List.map (fun p -> ((tier p, depth p, p), p))
+    |> List.sort compare |> List.map snd
+  in
+  let n = List.length ordered in
+  let rec take k = function x :: r when k > 0 -> x :: take (k - 1) r | _ -> [] in
+  let reads = take max_manifests ordered in
+  { reads; unread = n - List.length reads }
+
+let manifest_note ~key ~max_manifests plan =
+  if plan.unread > 0 then
+    Some
+      (Printf.sprintf "%s: %d manifests not read (cap %d)" key plan.unread max_manifests)
+  else None
 
 let api_due ~full t =
   full
@@ -54,6 +116,7 @@ let empty t mode =
     keep = None;
     complete = true;
     capped = false;
+    notes = [];
     failures = [];
     aliases = None;
     scan = None;
@@ -87,11 +150,27 @@ let read_regular dir path =
   | exception Unix.Unix_error _ -> None
 
 let split_nul s = List.filter (fun p -> p <> "") (String.split_on_char '\000' s)
+
+(* A committed virtual environment, whatever its name, is marked by a tracked non-root
+   pyvenv.cfg: every path under its directory disappears for all consumers. *)
+let drop_venvs paths =
+  let marker p =
+    if Filename.basename p = "pyvenv.cfg" && String.contains p '/' then
+      Some (Filename.dirname p ^ "/")
+    else None
+  in
+  match List.filter_map marker paths with
+  | [] -> paths
+  | dirs ->
+      List.filter
+        (fun p -> not (List.exists (fun d -> String.starts_with ~prefix:d p) dirs))
+        paths
+
 let root_manifests paths = List.filter (fun p -> List.mem p paths) Api_item.manifest_files
 
 (* Manifests feed language detection, the TypeScript entry points and the aliases. *)
-let selection t paths manifests =
-  ( Doc_select.select ?language:t.language ~manifests paths,
+let selection t paths manifests parsed =
+  ( Doc_select.select ?language:t.language ~manifests ~parsed paths,
     Manifest.aliases ~paths ~manifests,
     Doc_select.api_paths ?language:t.language ~manifests paths )
 
@@ -105,19 +184,29 @@ let scan_within_bytes files =
   in
   go 0 [] files
 
-let from_local ~call t dir =
+let from_local ~call ~cap t dir =
   match call { Commands.purpose = Local_git; argv = Commands.git_ls_files_z dir } with
   | Error `Not_found -> empty t From_local
   | Error f ->
       { (empty t From_local) with complete = false; failures = [ (Local_git, f) ] }
   | Ok out ->
-      let paths = split_nul out in
+      let paths = drop_venvs (split_nul out) in
+      let plan = manifest_plan ~max_manifests:cap paths in
+      (* A manifest that is unreadable, a symbolic link or unparseable is ignored; it
+         still counts toward the cap. *)
+      let parsed =
+        List.filter_map
+          (fun p ->
+            Option.bind (read_regular dir p) (fun text ->
+                Result.to_option (Ocaml_manifest.parse ~path:p text)))
+          plan.reads
+      in
       let manifests =
         List.filter_map
           (fun p -> Option.map (fun text -> (p, text)) (read_regular dir p))
           (root_manifests paths)
       in
-      let selected, aliases, api_paths = selection t paths manifests in
+      let selected, aliases, api_paths = selection t paths manifests parsed in
       let docs =
         List.filter_map
           (fun (path, kind) ->
@@ -146,6 +235,7 @@ let from_local ~call t dir =
         docs;
         keep = Some (List.map (fun (d : Doc_store.doc) -> d.path) docs);
         capped;
+        notes = Option.to_list (manifest_note ~key:t.key ~max_manifests:cap plan);
         complete = not capped;
         aliases = Some aliases;
         scan = Some (scanned, List.map (fun (f : scan_file) -> f.path) scanned);
@@ -265,22 +355,61 @@ let docs_of ~selected fetched =
       | _ -> None)
     fetched
 
-let from_entries ~call ~full ~workers t entries =
-  let paths = List.map fst entries in
+(* The non-root manifests of the plan (outside the [max_api_fetches] budget, one call
+   each) and the text of every manifest read, in read order. The root manifests are
+   already fetched. A manifest that is not found, or does not parse, is ignored; any other
+   failure is returned. *)
+let fetch_package_manifests ~call ~workers t (plan : manifest_plan) paths root_texts =
+  let roots = root_manifests paths in
+  let to_fetch = List.filter (fun p -> not (List.mem p roots)) plan.reads in
+  let fetched =
+    fetch_all ~call ~workers t (List.map (fun p -> (p, Doc_select.Doc, None)) to_fetch)
+  in
+  let text p =
+    match List.assoc_opt p root_texts with
+    | Some text -> Some text
+    | None -> (
+        match List.find_opt (fun ((q, _, _), _) -> q = p) fetched with
+        | Some (_, Ok text) -> Some text
+        | _ -> None)
+  in
+  let parsed =
+    List.filter_map
+      (fun p ->
+        Option.bind (text p) (fun t -> Result.to_option (Ocaml_manifest.parse ~path:p t)))
+      plan.reads
+  in
+  (parsed, file_failures fetched)
+
+let from_entries ~call ~cap ~full ~workers t entries =
+  let paths = drop_venvs (List.map fst entries) in
+  let entries =
+    if List.compare_lengths paths entries = 0 then entries
+    else
+      let kept = Hashtbl.create 1024 in
+      List.iter (fun p -> Hashtbl.replace kept p ()) paths;
+      List.filter (fun (p, _) -> Hashtbl.mem kept p) entries
+  in
   let manifests, manifest_failures = fetch_manifests ~call ~workers t paths in
-  let selected, aliases, api_paths = selection t paths manifests in
+  let plan = manifest_plan ~max_manifests:cap paths in
+  let parsed, package_failures =
+    fetch_package_manifests ~call ~workers t plan paths manifests
+  in
+  let selected, aliases, api_paths = selection t paths manifests parsed in
   let jobs, over =
     split_at max_api_fetches (due_jobs t ~full ~entries ~selected ~api_paths)
   in
   let fetched = fetch_all ~call ~workers t jobs in
   let scanned, scan_capped = scan_within_bytes (scanned_of ~api_paths fetched) in
   let docs, byte_capped = within_bytes (docs_of ~selected fetched) in
-  let failures = manifest_failures @ file_failures fetched in
+  let failures = manifest_failures @ package_failures @ file_failures fetched in
   let capped = over <> [] || byte_capped || scan_capped in
   {
     (empty t From_api) with
     docs;
-    keep = Some (List.map fst selected);
+    (* Without every package manifest the selection may miss documents: remove none. *)
+    keep = (if package_failures = [] then Some (List.map fst selected) else None);
+    notes = Option.to_list (manifest_note ~key:t.key ~max_manifests:cap plan);
     scan = Some (scanned, api_paths);
     capped;
     failures;
@@ -289,19 +418,24 @@ let from_entries ~call ~full ~workers t entries =
     aliases = (if manifest_failures = [] then Some aliases else None);
   }
 
-let from_api ~call ~full ~workers t =
+let from_api ~call ~cap ~full ~workers t =
   match tree ~call t with
   | Error `Not_found -> empty t From_api (* empty or unreadable tree: no documents *)
   | Error f -> { (empty t From_api) with complete = false; failures = [ (Doc_tree, f) ] }
-  | Ok entries -> from_entries ~call ~full ~workers t entries
+  | Ok entries -> from_entries ~call ~cap ~full ~workers t entries
 
-let run ~call ~full ~workers t =
+let run ?max_manifests ~call ~full ~workers t =
+  let cap =
+    resolve_max_manifests ?explicit:max_manifests
+      ~env:(Sys.getenv_opt env_max_manifests)
+      ()
+  in
   try
     match t.local_dir with
-    | Some dir -> from_local ~call t dir
+    | Some dir -> from_local ~call ~cap t dir
     | None when t.host <> "github" && t.host <> "gitlab" -> empty t No_source
     | None when not (api_due ~full t) -> empty t Not_due
-    | None -> from_api ~call ~full ~workers t
+    | None -> from_api ~call ~cap ~full ~workers t
   with
   | Unix.Unix_error _ | Sys_error _ | Failure _ | Not_found | Invalid_argument _
   | Yojson.Json_error _

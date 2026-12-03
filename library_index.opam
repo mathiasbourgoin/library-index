@@ -17,6 +17,7 @@ depends: [
   "otoml" {>= "1.0.5"}
   "ptime" {>= "1.1.0"}
   "mcp-kit" {= "0.1.0"}
+  "ocaml-manifest"
   "alcotest" {with-test}
   "odoc" {with-doc}
 ]
@@ -36,3 +37,5 @@ build: [
 ]
 # mcp-kit 0.1.0 is not in the opam repository: pin it from its upstream repository
 # before installing (see README.md, "Build").
+# ocaml-manifest (and its manifest-* siblings) is not in the opam repository either: pin it
+# from git+https://gitlab.com/nomadic-labs/ai-harness/ocaml-manifest.git#81f0dd7 before installing (see README.md, "Build").
