@@ -1,11 +1,15 @@
 (library
  (name test_support)
- (modules support fake_forge doc_fixture hardening_fixture)
+ (modules support fake_forge doc_fixture hardening_fixture package_fixture)
  (libraries library_index alcotest yojson unix ptime re))
 
 (tests
  (names
   test_migration
+  test_db
+  test_manifests
+  test_responses
+  test_aliases
   test_store
   test_redact
   test_mcp
@@ -31,6 +35,10 @@
   test_freeze)
  (modules
   test_migration
+  test_db
+  test_manifests
+  test_responses
+  test_aliases
   test_store
   test_redact
   test_mcp

@@ -157,7 +157,7 @@ let schema () =
       "analysis";
     ];
   Alcotest.(check (option string))
-    "schema_version" (Some "4")
+    "schema_version" (Some "5")
     (Db.get_meta ctx.db "schema_version");
   (* ids are stable: an update keeps the id. *)
   let id () =

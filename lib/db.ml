@@ -135,19 +135,36 @@ let stored_version db =
   | exception Db_error m when m = busy_message -> raise (Db_error m)
   | exception Db_error _ -> None
 
-(* Version 3 -> 4 adds [repos.created_by_registration]; a row that existed before the
-   migration counts as not created by a registration, so unregistering never deletes it.
-   Serialised (FR-130): [BEGIN IMMEDIATE] takes the write lock first, then the version is
-   read again inside the transaction, so a process that lost the race to another migrator
-   finds version 4 and does nothing. *)
-let migrate_from_3 db =
+(* One step per schema version, run inside the caller's transaction (never its own
+   [BEGIN]: the chain is one atomic unit).
+
+   3 -> 4 adds [repos.created_by_registration]; a row that existed before the migration
+   counts as not created by a registration, so unregistering never deletes it.
+
+   4 -> 5 adds [documents.package] (NULL on every existing row) and the [packages] and
+   [manifests] tables. No FTS table is written: the column is added to [documents], which
+   no FTS index covers (SQLite ticket 8fe768e9c9). *)
+let step_3_to_4 db =
+  exec db
+    "ALTER TABLE repos ADD COLUMN created_by_registration INTEGER NOT NULL DEFAULT 0"
+
+let step_4_to_5 db =
+  exec db "ALTER TABLE documents ADD COLUMN package TEXT";
+  (* The very DDL of a fresh database: the two paths cannot drift. *)
+  exec db Schema_sql.packages;
+  exec db Schema_sql.manifests
+
+(* Serialised (FR-130, spec FR-001): [BEGIN IMMEDIATE] takes the write lock first, then the
+   version is read again inside the transaction, so a process that lost the race to another
+   migrator finds the current version and does nothing. Version 3 applies both steps, 4 the
+   second; any failure rolls the whole chain back. *)
+let migrate db =
   with_txn db (fun () ->
       match stored_version db with
       | Some v when v = string_of_int schema_version -> Ok ()
-      | Some "3" ->
-          exec db
-            "ALTER TABLE repos ADD COLUMN created_by_registration INTEGER NOT NULL \
-             DEFAULT 0";
+      | Some (("3" | "4") as v) ->
+          if v = "3" then step_3_to_4 db;
+          step_4_to_5 db;
           set_meta db "schema_version" (string_of_int schema_version);
           Ok ()
       | v -> Error v)
@@ -179,8 +196,8 @@ let foreign_message path db v =
 let check_version path db =
   match stored_version db with
   | Some v when v = string_of_int schema_version -> Ok ()
-  | Some "3" -> (
-      match migrate_from_3 db with
+  | Some ("3" | "4") -> (
+      match migrate db with
       | Ok () -> Ok ()
       | Error v -> Error (foreign_message path db v))
   | v -> Error (foreign_message path db v)

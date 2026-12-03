@@ -183,8 +183,29 @@ rules` (`rules`: the library's usage conventions, shown first by `query-docs`).
   documents. A README in a directory with no public target, a README under a `specs/` or `formal/` directory, and the
   root README (already a root document) are not package documents. The Api fallback is decided by the root documents
   alone; package documents are added in both cases. Order: root README, root `docs/**` and `*.md`, package READMEs,
-  package documents, then the API files of the fallback (so the cap never drops package documents); at most 200
-  files in all.
+  package fiches (below), package documents, then the API files of the fallback (so the cap never drops package
+  documents); at most 200 files in all, fiches included. Tracked repository files under `.library-index/` are never
+  selected.
+- Package attribution (schema 5): each package README, package document and fiche has its `package` (the package
+  name only) in `documents.package`; a repository document has none. A README several packages reach belongs to the
+  lexicographically smallest name. The metadata of each package is stored in the `packages` table
+  (`ecosystem`, `name`, `dir`, `synopsis`; synopsis redacted, on one line, at most 300 bytes) and written for every
+  package whatever the 200-file cut. A package qualifies when a public dune library or executable names it
+  (ecosystem `ocaml`; its synopsis comes from the dune-project or opam package of that name) or when it is a
+  `package.json`, `Cargo.toml`, `pyproject.toml` or `go.mod` package; an opam package no target names gets none.
+- Fiche: a generated document of kind `doc` per package at `.library-index/packages/<ecosystem>/<name>.md`
+  (every character of the name outside `[A-Za-z0-9._-]` becomes `_`; a collision gets `_2`, `_3`, …). It lists the
+  name, ecosystem, directory, synopsis, public libraries and executables, and the documents of the package, never
+  the dependencies and no date, so an unchanged package gives an unchanged document. It goes through the usual
+  redaction and the 256 KiB cap, and is regenerated at each processed run.
+- In `search` (the hit's `excerpt`), `query-docs` (every excerpt) and `get` (every document), a document that has a
+  package carries `package: {name, dir, ecosystem, synopsis}` (absent otherwise, never null; served only while the
+  repository is documentation-eligible; with a name in two ecosystems, the smallest ecosystem). Ranking: the score
+  of a chunk of a package README or package document is multiplied by 1.10 and that of a fiche by 0.90 (a fiche
+  stays findable but never displaces real content), then kind, path and chunk order break ties.
+- The names of the packages that get a `packages` row (at most 200, sorted, after the root names) are added to the
+  repository's `aliases`, so `resolve-library-id bounty_git` finds `bounty-octarizer`. The aliases of a campaign or
+  whitehat row are cleared with its documents.
 - Source: the local checkout (`git ls-files`, regular files only) when there is one, else the forge through
   GET-only `gh api` / `glab api` calls. A file whose blob id did not change is not fetched again.
 - Chunks: markdown is split at h1–h3 headings; an API file gives one chunk per public item, titled
@@ -199,7 +220,16 @@ rules` (`rules`: the library's usage conventions, shown first by `query-docs`).
   repository, an npm scope, a Cargo crate, …).
 - Manifests: the files the `ocaml-manifest` registry recognises (dune-project, dune, `package.json`, `Cargo.toml`,
   `pyproject.toml`, `go.mod`, `*.opam`) are read, parsed and merged once per repository; a manifest that does not parse
-  or is not found is ignored. At most `max_manifests` reads per repository and run, in four tiers each ordered by
+  or is not found is ignored. Each read is stored in the `manifests` table as a JSON summary (never the manifest
+  text): `{"v":1,"packages":[{name,version,synopsis,dir}],"targets":[{name,public_name,kind,dir,package,internal}]}`,
+  or `{"v":1,"error":"syntax"|"unsupported"}` for a file that does not parse, with the forge blob id it was read at
+  (none for a local read, which always reads). From the forge, a non-root manifest whose tree blob id equals the
+  stored one and whose summary has `v = 1` is not fetched again (its stored summary is reused, counted toward
+  `max_manifests` like a read, with the very result of a fresh read); the root manifests are still fetched on every
+  due run, because the aliases and the API extractors need their text. A read failure keeps the stored row and
+  deletes none; after a run with no failure, rows of manifests that were not processed (deleted, excluded, beyond the
+  cap) are deleted. **Keep the summary version tied to the `ocaml-manifest` pin**: raise `Manifest.summary_version`
+  whenever a new pin changes what the parsers extract, so that stored summaries are read again. At most `max_manifests` reads per repository and run, in four tiers each ordered by
   depth then path: `dune-project`, `dune` (only under a directory holding a `dune-project`), the language manifests,
   `*.opam`. The cap is 600 by default; `LIBRARY_INDEX_MAX_MANIFESTS` (an integer from 1 to 100000, else the default)
   sets it. Reaching the cap is not a failure: the run is complete, and the summary JSON `docs.notes` (also written to
@@ -260,11 +290,11 @@ Run `library-index mcp` (stdio). It offers these tools:
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `search` | `query, limit?, filters?, detail?, budget_chars?, kind?` | ranked repositories with `score`, `snippet`, `uri` and, when one of its documents matches, an `excerpt` |
-| `get` | `repo` | full entry including README, rules, usage, effective status, `uri` and its document list |
+| `search` | `query, limit?, filters?, detail?, budget_chars?, kind?` | ranked repositories with `score`, `snippet`, `uri` and, when one of its documents matches, an `excerpt` (with its `package` when the document belongs to a sub-library) |
+| `get` | `repo` | full entry including README, rules, usage, effective status, `uri` and its document list (each document with its `package` when it has one) |
 | `list` | `host? owner? language? tier? status? domain? private? maintained_only? has_docs? ownership? limit? offset?` | `{total, repos}` |
 | `resolve-library-id` | `libraryName, query?, filters?, detail?, budget_chars?` | `{candidates: [{id, name, full_name, what, maintained_copy, score, doc_count, uri}], hint?}` |
-| `query-docs` | `libraryId, query, limit?, kind?, filters?, detail?, budget_chars?` | `{library, rules?, excerpts: [{title, path, kind, source, snippet, score, uri}], hint?}` |
+| `query-docs` | `libraryId, query, limit?, kind?, filters?, detail?, budget_chars?` | `{library, rules?, excerpts: [{title, path, kind, source, snippet, score, uri, package?}], hint?}` |
 | `record_usage` | `repo, consumer, note?` | appends usage, adds the consumer, re-exports `curated.json` |
 | `annotate` | `repo, fields` | sets or clears curated fields (`null` clears), re-exports |
 | `refresh` | `repo, full?` | refreshes one repository and its documents (45 s deadline); a partial refresh is `isError` naming the classified gaps. The full refresh is CLI-only |
@@ -368,7 +398,7 @@ self-contained node ratchet checks (exit 0 fixed, 1 bug present, ≥ 2 setup err
 network). Four of them are invariant harnesses (spec "Minimal-freeze"): `confidentiality-closure.js`
 (seeded operation sequences, every CLI/MCP/render/export surface after every step; about 4 minutes),
 `curated-no-loss.js` (seeded sequences against a reference model of the curated state), `migration-concurrency.js`
-(50 concurrent first opens of a schema-3 DB; node ≥ 22.5) and `single-campaign-decision.js` (structural). The
+(50 concurrent first opens of a schema-3 DB, migrated 3 → 4 → 5 in one transaction; node ≥ 22.5) and `single-campaign-decision.js` (structural). The
 seeded ones take `LI_SEQS=N`, `LI_ONLY=<sequence>`, `LI_JOBS=N`, `LI_KEEP=1` (and `LI_DUMP=<dir>` for the first).
 The checks build `bin/main.exe` from the nearest dune project: set `LIBRARY_INDEX_SWITCH=<dir>` when the opam
 switch is not in an ancestor `_opam`, or `LIBRARY_INDEX_BIN=<exe>`.

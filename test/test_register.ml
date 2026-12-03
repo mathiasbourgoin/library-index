@@ -186,7 +186,7 @@ let registration () =
   Alcotest.(check (list (triple string string string)))
     "documents of an external registered repo (any tier)"
     [ ("README.md", "readme", "api"); ("docs/usage.md", "doc", "api") ]
-    (F.docs ctx key);
+    (F.docs_without_fiches ctx key);
   let d =
     ok_or_fail
       (Ops.query_docs ctx
@@ -228,7 +228,8 @@ let registration () =
           (Db.query_one ctx.db "SELECT count(*) FROM repos WHERE key = ?"
              [ Db.text key ]
              (fun r -> Db.to_int_opt r.(0)))));
-  Alcotest.(check int) "documents not duplicated" 2 (row_count ctx "documents" key);
+  (* README, docs/usage.md and the fiche of the package.json package. *)
+  Alcotest.(check int) "documents not duplicated" 3 (row_count ctx "documents" key);
   let g = get ctx key in
   Alcotest.(check string)
     "curated notes" "Used for the status bar"

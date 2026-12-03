@@ -10,6 +10,7 @@ type target = {
   docs_pushed_at : string option;
   stored_blobs : (string * string) list;
   stored_scan_blobs : (string * string) list;
+  stored_manifests : Doc_store.manifest_row list;
   language : string option;
 }
 
@@ -34,6 +35,10 @@ type result = {
   failures : (Commands.purpose * Proc.failure) list;
   aliases : string list option;
   scan : (scan_file list * string list) option;
+  manifest_rows : Doc_store.manifest_row list;
+  manifest_keep : string list option;
+  attribution : (string * string) list;
+  packages : Doc_select.package list option;
 }
 
 let max_repo_bytes = 4 * 1024 * 1024
@@ -120,6 +125,10 @@ let empty t mode =
     failures = [];
     aliases = None;
     scan = None;
+    manifest_rows = [];
+    manifest_keep = None;
+    attribution = [];
+    packages = None;
   }
 
 (* Keep documents in selection order while their total stays within the byte cap. *)
@@ -149,6 +158,23 @@ let read_regular dir path =
   | _ -> None
   | exception Unix.Unix_error _ -> None
 
+(* A manifest read: absent or not a regular file (a symbolic link, a directory, a file
+   deleted since the listing) is [`Gone]; a regular file that cannot be read (permission,
+   I/O) is a failure, like a failed forge read: its stored row stays. *)
+let read_manifest dir path =
+  let p = Filename.concat dir path in
+  match Unix.lstat p with
+  | { Unix.st_kind = Unix.S_REG; st_size; _ } -> (
+      try
+        let ic = open_in_bin p in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr ic)
+          (fun () -> Ok (really_input_string ic (min st_size (Doc_store.file_cap + 64))))
+      with Sys_error _ | End_of_file -> Error `Failed)
+  | _ -> Error `Gone
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error `Gone
+  | exception Unix.Unix_error _ -> Error `Failed
+
 let split_nul s = List.filter (fun p -> p <> "") (String.split_on_char '\000' s)
 
 (* A committed virtual environment, whatever its name, is marked by a tracked non-root
@@ -168,11 +194,49 @@ let drop_venvs paths =
 
 let root_manifests paths = List.filter (fun p -> List.mem p paths) Api_item.manifest_files
 
-(* Manifests feed language detection, the TypeScript entry points and the aliases. *)
+(* What reading one manifest of the plan gave: a row to store (fresh or reused), nothing
+   (not found, unreadable: its stored row goes), or a failure (its stored row stays). *)
+type manifest_outcome = Row of Doc_store.manifest_row | Gone | Failed of Proc.failure
+
+(* The manifests every consumer sees, in read order: a summary that does not decode, or an
+   unparseable manifest, is ignored. *)
+let parsed_of_outcomes outcomes =
+  List.filter_map
+    (function
+      | Row m -> (
+          match Manifest.of_summary ~path:m.path m.summary with
+          | Some (Manifest.Parsed t) -> Some t
+          | Some (Manifest.Unparseable _) | None -> None)
+      | Gone | Failed _ -> None)
+    outcomes
+
+let outcome_failures outcomes =
+  List.filter_map
+    (function Failed f -> Some (Commands.Doc_file, f) | Row _ | Gone -> None)
+    outcomes
+
+(* The rows to store, and the paths to keep: nothing is deleted when a read failed. *)
+let manifest_state outcomes =
+  let rows =
+    List.filter_map (function Row m -> Some m | Gone | Failed _ -> None) outcomes
+  in
+  let keep =
+    if outcome_failures outcomes = [] then
+      Some (List.map (fun (m : Doc_store.manifest_row) -> m.path) rows)
+    else None
+  in
+  (rows, keep)
+
+(* Manifests feed language detection, the TypeScript entry points and the aliases (the
+   root ones, plus the names of the packages that get a [packages] row). *)
 let selection t paths manifests parsed =
-  ( Doc_select.select ?language:t.language ~manifests ~parsed paths,
-    Manifest.aliases ~paths ~manifests,
-    Doc_select.api_paths ?language:t.language ~manifests paths )
+  let sel = Doc_select.plan ?language:t.language ~manifests ~parsed paths in
+  let aliases =
+    Manifest.add_package_names
+      (Manifest.aliases ~paths ~manifests)
+      (List.map (fun (p : Doc_select.package) -> p.name) sel.packages)
+  in
+  (sel, aliases, Doc_select.api_paths ?language:t.language ~manifests paths)
 
 (* Scanned files in path order while their total stays within the byte cap. *)
 let scan_within_bytes files =
@@ -192,29 +256,42 @@ let from_local ~call ~cap t dir =
   | Ok out ->
       let paths = drop_venvs (split_nul out) in
       let plan = manifest_plan ~max_manifests:cap paths in
-      (* A manifest that is unreadable, a symbolic link or unparseable is ignored; it
-         still counts toward the cap. *)
-      let parsed =
-        List.filter_map
+      (* A manifest that is absent, a symbolic link or unparseable is ignored (its stored
+         row goes); an unreadable regular file keeps its row and deletes none. Each counts
+         toward the cap. A local read always reads: no blob id is stored. *)
+      let outcomes =
+        List.map
           (fun p ->
-            Option.bind (read_regular dir p) (fun text ->
-                Result.to_option (Ocaml_manifest.parse ~path:p text)))
+            match read_manifest dir p with
+            | Ok text ->
+                Row
+                  {
+                    Doc_store.path = p;
+                    blob_sha = None;
+                    summary = Manifest.summarize ~path:p text;
+                  }
+            | Error `Gone -> Gone
+            | Error `Failed -> Failed `Other)
           plan.reads
       in
+      let parsed = parsed_of_outcomes outcomes in
+      let manifest_rows, manifest_keep = manifest_state outcomes in
       let manifests =
         List.filter_map
           (fun p -> Option.map (fun text -> (p, text)) (read_regular dir p))
           (root_manifests paths)
       in
-      let selected, aliases, api_paths = selection t paths manifests parsed in
+      let sel, aliases, api_paths = selection t paths manifests parsed in
       let docs =
         List.filter_map
           (fun (path, kind) ->
             Option.map
               (fun text ->
                 { Doc_store.path; kind; source = Local; text; blob_sha = None })
-              (read_regular dir path))
-          selected
+              (match List.assoc_opt path sel.fiches with
+              | Some fiche -> Some fiche
+              | None -> read_regular dir path))
+          sel.files
       in
       let docs, capped = within_bytes docs in
       let scanned =
@@ -239,6 +316,10 @@ let from_local ~call ~cap t dir =
         complete = not capped;
         aliases = Some aliases;
         scan = Some (scanned, List.map (fun (f : scan_file) -> f.path) scanned);
+        manifest_rows;
+        manifest_keep;
+        attribution = sel.attribution;
+        packages = Some sel.packages;
       }
 
 (* ------------------------------------------------------------ forge API *)
@@ -346,40 +427,67 @@ let scanned_of ~api_paths fetched =
       | _ -> None)
     fetched
 
-let docs_of ~selected fetched =
+(* The documents in selection order: a fiche is generated, any other one is the fetched
+   one (none when its blob did not change). *)
+let docs_of ~(sel : Doc_select.plan) fetched =
+  let fetched =
+    List.filter_map
+      (fun ((path, kind, blob_sha), r) ->
+        match r with
+        | Ok text when List.mem_assoc path sel.files ->
+            Some { Doc_store.path; kind; source = Api; text; blob_sha }
+        | _ -> None)
+      fetched
+  in
   List.filter_map
-    (fun ((path, kind, blob_sha), r) ->
-      match r with
-      | Ok text when List.mem_assoc path selected ->
-          Some { Doc_store.path; kind; source = Api; text; blob_sha }
-      | _ -> None)
-    fetched
+    (fun (path, kind) ->
+      match List.assoc_opt path sel.fiches with
+      | Some text -> Some { Doc_store.path; kind; source = Api; text; blob_sha = None }
+      | None -> List.find_opt (fun (d : Doc_store.doc) -> d.path = path) fetched)
+    sel.files
 
-(* The non-root manifests of the plan (outside the [max_api_fetches] budget, one call
-   each) and the text of every manifest read, in read order. The root manifests are
-   already fetched. A manifest that is not found, or does not parse, is ignored; any other
-   failure is returned. *)
-let fetch_package_manifests ~call ~workers t (plan : manifest_plan) paths root_texts =
+(* The manifests of the plan, in read order, outside the [max_api_fetches] budget. A root
+   manifest is already fetched (aliases, extractors): its text is summarised, not fetched
+   again. Any other one whose tree blob id equals the stored one and whose stored summary
+   decodes (version 1) is not fetched: its stored row is reused, and it counts toward the
+   cap all the same. The rest is one call each: found gives a row (parse errors included),
+   not found gives none, any other failure keeps the stored row. *)
+let fetch_package_manifests ~call ~workers t ~entries (plan : manifest_plan) paths
+    root_texts =
   let roots = root_manifests paths in
-  let to_fetch = List.filter (fun p -> not (List.mem p roots)) plan.reads in
+  let blob p = List.assoc_opt p entries in
+  let stored p =
+    List.find_opt (fun (m : Doc_store.manifest_row) -> m.path = p) t.stored_manifests
+  in
+  let reusable p =
+    match (blob p, stored p) with
+    | Some b, Some m when m.blob_sha = Some b ->
+        if Manifest.of_summary ~path:p m.summary <> None then Some m else None
+    | _ -> None
+  in
+  let to_fetch =
+    List.filter (fun p -> (not (List.mem p roots)) && reusable p = None) plan.reads
+  in
   let fetched =
     fetch_all ~call ~workers t (List.map (fun p -> (p, Doc_select.Doc, None)) to_fetch)
   in
-  let text p =
-    match List.assoc_opt p root_texts with
-    | Some text -> Some text
-    | None -> (
-        match List.find_opt (fun ((q, _, _), _) -> q = p) fetched with
-        | Some (_, Ok text) -> Some text
-        | _ -> None)
+  let row p text =
+    Row
+      { Doc_store.path = p; blob_sha = blob p; summary = Manifest.summarize ~path:p text }
   in
-  let parsed =
-    List.filter_map
-      (fun p ->
-        Option.bind (text p) (fun t -> Result.to_option (Ocaml_manifest.parse ~path:p t)))
-      plan.reads
+  let outcome p =
+    if List.mem p roots then
+      match List.assoc_opt p root_texts with Some text -> row p text | None -> Gone
+    else
+      match reusable p with
+      | Some m -> Row m
+      | None -> (
+          match List.find_opt (fun ((q, _, _), _) -> q = p) fetched with
+          | Some (_, Ok text) -> row p text
+          | Some (_, Error `Not_found) | None -> Gone
+          | Some (_, Error f) -> Failed f)
   in
-  (parsed, file_failures fetched)
+  (List.map outcome plan.reads, file_failures fetched)
 
 let from_entries ~call ~cap ~full ~workers t entries =
   let paths = drop_venvs (List.map fst entries) in
@@ -392,30 +500,42 @@ let from_entries ~call ~cap ~full ~workers t entries =
   in
   let manifests, manifest_failures = fetch_manifests ~call ~workers t paths in
   let plan = manifest_plan ~max_manifests:cap paths in
-  let parsed, package_failures =
-    fetch_package_manifests ~call ~workers t plan paths manifests
+  let outcomes, package_failures =
+    fetch_package_manifests ~call ~workers t ~entries plan paths manifests
   in
-  let selected, aliases, api_paths = selection t paths manifests parsed in
+  let parsed = parsed_of_outcomes outcomes in
+  let manifest_rows, manifest_keep = manifest_state outcomes in
+  let sel, aliases, api_paths = selection t paths manifests parsed in
+  (* A fiche is generated, never fetched. *)
+  let selected =
+    List.filter (fun (p, _) -> not (List.mem_assoc p sel.fiches)) sel.files
+  in
   let jobs, over =
     split_at max_api_fetches (due_jobs t ~full ~entries ~selected ~api_paths)
   in
   let fetched = fetch_all ~call ~workers t jobs in
   let scanned, scan_capped = scan_within_bytes (scanned_of ~api_paths fetched) in
-  let docs, byte_capped = within_bytes (docs_of ~selected fetched) in
+  let docs, byte_capped = within_bytes (docs_of ~sel fetched) in
   let failures = manifest_failures @ package_failures @ file_failures fetched in
   let capped = over <> [] || byte_capped || scan_capped in
   {
     (empty t From_api) with
     docs;
     (* Without every package manifest the selection may miss documents: remove none. *)
-    keep = (if package_failures = [] then Some (List.map fst selected) else None);
+    keep = (if package_failures = [] then Some (List.map fst sel.files) else None);
     notes = Option.to_list (manifest_note ~key:t.key ~max_manifests:cap plan);
     scan = Some (scanned, api_paths);
     capped;
     failures;
     complete = failures = [] && not capped;
     (* A manifest that could not be read must not drop its aliases. *)
-    aliases = (if manifest_failures = [] then Some aliases else None);
+    aliases =
+      (if manifest_failures = [] && package_failures = [] then Some aliases else None);
+    manifest_rows;
+    manifest_keep = (if manifest_failures = [] then manifest_keep else None);
+    attribution = sel.attribution;
+    packages =
+      (if package_failures = [] && manifest_failures = [] then Some sel.packages else None);
   }
 
 let from_api ~call ~cap ~full ~workers t =

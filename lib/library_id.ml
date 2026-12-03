@@ -17,10 +17,11 @@ let weights () = String.concat ", " (List.map (Printf.sprintf "%.1f") Search.wei
    names its manifests declare, e.g. an opam package named differently from the repo). *)
 let exact_ids db name =
   Db.query db
-    "SELECT id FROM repos WHERE host <> 'whitehat' AND (lower(name) = ? OR \
-     lower(full_name) = ? OR key = ? OR EXISTS (SELECT 1 FROM json_each(CASE WHEN \
-     json_valid(repos.aliases) THEN repos.aliases ELSE '[]' END) WHERE lower(value) = \
-     ?))"
+    ("SELECT id FROM repos WHERE host <> 'whitehat' AND (lower(name) = ? OR \
+      lower(full_name) = ? OR key = ? OR ("
+    ^ Eligibility.not_confidential ()
+    ^ " AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(repos.aliases) THEN \
+       repos.aliases ELSE '[]' END) WHERE lower(value) = ?)))")
     [ Db.text name; Db.text name; Db.text name; Db.text name ]
     (fun r -> Option.value (Db.to_int_opt r.(0)) ~default:0)
 

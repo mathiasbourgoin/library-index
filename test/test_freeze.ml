@@ -194,6 +194,9 @@ let v3 () =
   let ctx = fresh_ctx () in
   Db.run ctx.db "UPDATE repos SET notes = 'kept' WHERE key = ?" [ Db.text key ];
   Db.exec ctx.db "ALTER TABLE repos DROP COLUMN created_by_registration";
+  Db.exec ctx.db "ALTER TABLE documents DROP COLUMN package";
+  Db.exec ctx.db "DROP TABLE packages";
+  Db.exec ctx.db "DROP TABLE manifests";
   Db.set_meta ctx.db "schema_version" "3";
   Db.close ctx.db;
   ctx.db_path
@@ -202,7 +205,7 @@ let migration_semantics () =
   let path = v3 () in
   let db = ok_or_fail (Db.open_existing path) in
   Alcotest.(check (option string))
-    "version 4" (Some "4")
+    "version 5" (Some "5")
     (Db.get_meta db "schema_version");
   let row sql =
     Option.join (Db.query_one db sql [ Db.text key ] (fun r -> Db.to_string_opt r.(0)))
@@ -214,7 +217,7 @@ let migration_semantics () =
     "curated value intact" (Some "kept")
     (row "SELECT notes FROM repos WHERE key = ?");
   Db.close db;
-  (* A second open finds version 4 and migrates nothing. *)
+  (* A second open finds version 5 and migrates nothing. *)
   Db.close (ok_or_fail (Db.open_existing path))
 
 (* A migrator that meets a held write lock reports busy/retry after the busy timeout, never

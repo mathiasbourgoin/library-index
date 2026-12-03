@@ -1,10 +1,12 @@
 let seeds db name =
   let n = String.lowercase_ascii (String.trim name) in
   Db.query db
-    {|SELECT key FROM repos WHERE host <> 'whitehat' AND (lower(name) = ? OR key = ?
-  OR lower(full_name) = ? OR (aliases IS NOT NULL AND json_valid(aliases)
+    (Printf.sprintf
+       {|SELECT key FROM repos WHERE host <> 'whitehat' AND (lower(name) = ? OR key = ?
+  OR lower(full_name) = ? OR (%s AND aliases IS NOT NULL AND json_valid(aliases)
   AND EXISTS (SELECT 1 FROM json_each(repos.aliases) WHERE lower(value) = ?)))
 ORDER BY key|}
+       (Eligibility.not_confidential ()))
     [ Db.text n; Db.text (Key.normalize n); Db.text n; Db.text n ]
     (fun r -> Option.value (Db.to_string_opt r.(0)) ~default:"")
 

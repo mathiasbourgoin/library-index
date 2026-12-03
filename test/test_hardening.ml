@@ -357,11 +357,14 @@ let migration_v3 () =
   let ctx = empty_ctx () in
   let path = ctx.db_path in
   Db.exec ctx.db "ALTER TABLE repos DROP COLUMN created_by_registration";
+  Db.exec ctx.db "ALTER TABLE documents DROP COLUMN package";
+  Db.exec ctx.db "DROP TABLE packages";
+  Db.exec ctx.db "DROP TABLE manifests";
   Db.set_meta ctx.db "schema_version" "3";
   Db.close ctx.db;
   let db = ok_or_fail (Db.open_existing path) in
   Alcotest.(check (option string))
-    "version 4" (Some "4")
+    "version 5" (Some "5")
     (Db.get_meta db "schema_version");
   Db.exec db "SELECT created_by_registration FROM repos";
   Db.close db

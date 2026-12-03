@@ -52,9 +52,9 @@ let query_tools (ctx : Ctx.t) =
         "Ranked full-text search over the repository index (name, description, curated \
          notes, README). Call this before building new infrastructure. Each hit has key, \
          full_name, host, private, tier, status, what, url, score (higher is better), a \
-         snippet, its libindex:// uri and, when one of its documents matches, an \
-         excerpt. Optional: filters (incl. maintained_only, has_docs), detail, \
-         budget_chars, kind."
+         snippet, its libindex:// uri and, when one of its documents matches, an excerpt \
+         (with its package, when the document belongs to a sub-library). Optional: \
+         filters (incl. maintained_only, has_docs), detail, budget_chars, kind."
       (Ops.search ctx);
     tool ~name:"get" ~schema:S.get_in ~output:S.get_out ~view:Get
       ~description:
@@ -83,7 +83,8 @@ let query_tools (ctx : Ctx.t) =
         "Ranked, titled excerpts from one library's documents (README, docs/*.md, or its \
          public interface such as .mli items), with the library's curated rules first. \
          libraryId is an id from resolve-library-id (or /owner/name). Each excerpt has a \
-         libindex:// uri for the full document."
+         libindex:// uri for the full document, and a package (name, dir, ecosystem, \
+         synopsis) when it comes from a sub-library of the repository."
       (Ops.query_docs ctx);
     tool ~name:"find-capability" ~schema:S.find_capability_in
       ~output:S.find_capability_out ~view:Find_capability

@@ -19,10 +19,17 @@ ORDER BY score DESC, r.key, i.file, i.line
 LIMIT ?|}
     repo_cols eligible filter_sql
 
+(* A generated package fiche weighs 0.90, as in {!Docs_query}: findable, never displacing
+   real documentation. *)
+let fiche_factor =
+  Printf.sprintf
+    "CASE WHEN d.package IS NOT NULL AND d.path LIKE '%s%%' THEN %F ELSE 1.0 END"
+    Docs_query.fiche_prefix Docs_query.fiche_penalty
+
 let chunk_sql filter_sql =
   Printf.sprintf
     {|SELECT d.kind, c.title, c.title, NULL, c.text, d.path, NULL, 'doc',
-  -bm25(doc_chunks_fts, 3.0, 1.0) AS score, %s,
+  -bm25(doc_chunks_fts, 3.0, 1.0) * %s AS score, %s,
   snippet(doc_chunks_fts, 1, '[', ']', '…', 24)
 FROM doc_chunks_fts JOIN doc_chunks c ON c.id = doc_chunks_fts.rowid
   JOIN documents d ON d.id = c.doc_id JOIN repos r ON r.id = d.repo_id
@@ -31,7 +38,7 @@ WHERE doc_chunks_fts MATCH ? AND d.kind IN ('doc', 'api') AND %s%s
     WHERE i.repo_id = d.repo_id AND i.file = d.path))
 ORDER BY score DESC, r.key, d.path, c.ord
 LIMIT ?|}
-    repo_cols eligible filter_sql
+    fiche_factor repo_cols eligible filter_sql
 
 type result = {
   kind : string;

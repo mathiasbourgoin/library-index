@@ -81,7 +81,8 @@ let identity_columns =
 
 let all_columns = identity_columns @ List.map fst columns
 
-(* EC-15: a row that is (now) campaign loses any stored README in the same statement;
+(* EC-15: a row that is (now) campaign loses any stored README, and its package aliases
+   (sub-package names included), in the same statement;
    this is the only path that clears a stored README without a successful fetch
    (AM-18). *)
 let campaign_purge =
@@ -90,7 +91,7 @@ let campaign_purge =
        (fun c ->
          Printf.sprintf "%s = CASE WHEN excluded.campaign = 1 THEN NULL ELSE repos.%s END"
            c c)
-       [ "readme"; "readme_sha256" ])
+       [ "readme"; "readme_sha256"; "aliases" ])
 
 let upsert_sql =
   let cols = String.concat ", " all_columns in

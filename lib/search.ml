@@ -10,9 +10,10 @@ let sql filter_sql =
   snippet(repos_fts, -1, '[', ']', '…', 12),
   r.id, r.owner, r.name, r.language, r.effective_domain
 FROM repos_fts JOIN repos r ON r.id = repos_fts.rowid
-WHERE repos_fts MATCH ?%s
+WHERE repos_fts MATCH ? AND (%s OR r.aliases IS NULL)%s
 ORDER BY score DESC, CASE WHEN r.tier = '1' THEN 0 ELSE 1 END, r.pushed_at DESC, r.key|}
     (String.concat ", " (List.map (Printf.sprintf "%.1f") weights))
+    (Eligibility.not_confidential ~alias:"r" ())
     filter_sql
 
 let non_empty d =

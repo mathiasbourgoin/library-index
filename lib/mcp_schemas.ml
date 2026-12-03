@@ -196,9 +196,16 @@ let analyze_repo_in =
 
 (* ------------------------------------------------------------ outputs *)
 
+(* The optional [package] of a document (a sub-library of the repository); absent for a
+   repository document. *)
+let package_prop =
+  {|"package":{"type":"object","required":["name","dir","ecosystem","synopsis"],
+   "properties":{"name":{"type":"string"},"dir":{"type":["string","null"]},
+    "ecosystem":{"type":"string"},"synopsis":{"type":["string","null"]}}}|}
+
 let search_out =
   raw
-    {|{"type":"object","required":["query","mode","count","hits"],
+    ({|{"type":"object","required":["query","mode","count","hits"],
  "properties":{
   "query":{"type":"string"},
   "mode":{"type":"string","enum":["and","or","none"]},
@@ -215,11 +222,12 @@ let search_out =
      "properties":{
       "title":{"type":"string"},"path":{"type":"string"},
       "kind":{"type":"string","enum":["readme","doc","api"]},
-      "snippet":{"type":"string"},"uri":{"type":["string","null"]}}}}}}}}|}
+      "snippet":{"type":"string"},"uri":{"type":["string","null"]},|}
+   ^ package_prop ^ {|}}}}}}}|})
 
 let get_out =
   raw
-    {|{"type":"object","required":["key","status","usage","uri","documents"],
+    ({|{"type":"object","required":["key","status","usage","uri","documents"],
  "properties":{
   "key":{"type":"string"},
   "status":{"type":"string"},
@@ -228,7 +236,8 @@ let get_out =
   "uri":{"type":["string","null"]},
   "documents":{"type":"array","items":{"type":"object","required":["path","kind","uri"],
    "properties":{"path":{"type":"string"},"kind":{"type":"string"},
-    "uri":{"type":["string","null"]}}}}}}|}
+    "uri":{"type":["string","null"]},|}
+   ^ package_prop ^ {|}}}}}|})
 
 let list_out =
   raw
@@ -256,7 +265,7 @@ let resolve_out =
 
 let query_docs_out =
   raw
-    {|{"type":"object","required":["library","excerpts"],
+    ({|{"type":"object","required":["library","excerpts"],
  "properties":{
   "library":{"type":"object","required":["id","name","uri"],
    "properties":{"id":{"type":"string"},"name":{"type":"string"},
@@ -270,7 +279,8 @@ let query_docs_out =
     "kind":{"type":"string","enum":["readme","doc","api"]},
     "source":{"type":"string","enum":["local","api"]},
     "snippet":{"type":"string"},"text":{"type":"string"},
-    "score":{"type":"number"},"uri":{"type":["string","null"]}}}}}}|}
+    "score":{"type":"number"},"uri":{"type":["string","null"]},|}
+   ^ package_prop ^ {|}}}}}|})
 
 let annotate_out =
   raw

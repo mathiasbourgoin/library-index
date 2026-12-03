@@ -2,16 +2,16 @@
 // CHECK-45 (spec "Minimal-freeze", INV-M, FR-130, AC-45): concurrent first opens of an
 // older-schema database.
 //
-// Builds a schema-4 database with the binary (`init`, one curated row), turns it into the
-// schema-3 shape the in-place migration starts from (the column v4 added is dropped and
-// meta.schema_version set to 3, through node:sqlite), then starts 50 `list` processes at
+// Builds a schema-5 database with the binary (`init`, one curated row), turns it into the
+// schema-3 shape the in-place migration starts from (the column v4 added and the column
+// and tables v5 added are dropped and meta.schema_version set to 3, through node:sqlite), then starts 50 `list` processes at
 // once, in three rounds from a fresh v3 copy each: (1) a write lock held by the check for
 // 1.5 s while the 50 processes start, so that every one of them reads version 3 before any
 // can migrate (the race of review finding tool/lib/db.ml:137); (2) the lock held for 7 s,
 // longer than the busy timeout, so that every open meets contention; (3) no lock.
 // Asserts: each open exits 0, or exits 1 with a "database busy ... retry" message; none
 // advises `init --force` (or calls the file "not a library-index database"); after the
-// round (and one more open) the database is schema 4, `PRAGMA integrity_check` is ok, the
+// round (and one more open) the database is schema 5, `PRAGMA integrity_check` is ok, the
 // pre-existing row counts as not created by a registration and its curated value is
 // intact.
 //
@@ -107,6 +107,9 @@ function makeV3(bin, data, env) {
   const db = new DatabaseSync(path.join(data, "library-index.db"));
   try {
     db.exec("ALTER TABLE repos DROP COLUMN created_by_registration");
+    db.exec("ALTER TABLE documents DROP COLUMN package");
+    db.exec("DROP TABLE packages");
+    db.exec("DROP TABLE manifests");
     db.exec("UPDATE meta SET v = '3' WHERE k = 'schema_version'");
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   } catch (e) {
@@ -151,7 +154,7 @@ async function round(bin, tmp, n, holdMs) {
   const db = new DatabaseSync(path.join(data, "library-index.db"), { readOnly: true });
   try {
     const v = db.prepare("SELECT v FROM meta WHERE k = 'schema_version'").get();
-    assert(v && v.v === "4", `round ${n}: final schema version is ${v && v.v}, expected 4`);
+    assert(v && v.v === "5", `round ${n}: final schema version is ${v && v.v}, expected 5`);
     const ic = db.prepare("PRAGMA integrity_check").get();
     assert(ic && Object.values(ic)[0] === "ok", `round ${n}: integrity_check failed`);
     const row = db.prepare("SELECT notes, created_by_registration AS c FROM repos WHERE key = ?").get(KEY);
