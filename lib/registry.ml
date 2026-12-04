@@ -32,7 +32,7 @@ let missing_entries db ~id ~call ~listed =
         match Import_raw.row_of_db db key with
         | None -> (entries, gaps)
         | Some stored -> (
-            match Repo_refresh.current_metadata ~call stored with
+            match Repo_refresh.current_metadata ~id ~call stored with
             | Ok (row, readme_url) ->
                 ( { Sources.row = Jsonx.set "sources" (`List []) row; readme_url }
                   :: entries,
@@ -42,7 +42,8 @@ let missing_entries db ~id ~call ~listed =
                 ( entries,
                   Printf.sprintf
                     "%s: registered repository metadata failed (%s); previous data kept"
-                    name (Proc.describe f)
+                    name
+                    ((if name <> key then Proc.describe_anon else Proc.describe) f)
                   :: gaps )))
     ([], []) (keys id)
   |> fun (e, g) -> (List.rev e, List.rev g)

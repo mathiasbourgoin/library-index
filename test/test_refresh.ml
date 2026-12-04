@@ -672,7 +672,7 @@ let refresh_failures () =
     {
       env with
       Repo_refresh.run =
-        (fun ~timeout _ ->
+        (fun ?env:_ ~timeout _ ->
           Proc.run ~timeout
             [| "sh"; "-c"; "echo \"$0\" >&2; exit 1"; "HTTP 401 " ^ token |]);
     }
@@ -987,10 +987,11 @@ let redaction () =
   Fake_forge.fail forge "repos/audit-house/2026-secret-target/contributors?per_page=100"
     `Other;
   let inner = Fake_forge.runner forge in
-  let run ~timeout argv =
+  let run ?env ~timeout argv =
     if Fake_forge.key_of argv = "users/example-collab/repos?type=owner&per_page=100" then
-      Proc.run ~timeout [| "sh"; "-c"; "echo \"$0\" >&2; exit 1"; "HTTP 401 " ^ token |]
-    else inner ~timeout argv
+      Proc.run ?env ~timeout
+        [| "sh"; "-c"; "echo \"$0\" >&2; exit 1"; "HTTP 401 " ^ token |]
+    else inner ?env ~timeout argv
   in
   let env = { (Fake_forge.env forge) with run } in
   let s =

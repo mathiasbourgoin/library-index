@@ -33,12 +33,12 @@ let count_search names =
     [] names
 
 let get_list ~call argv =
-  match call { Commands.purpose = Listing; argv } with
+  match call { Commands.purpose = Listing; account = None; argv } with
   | Error f -> Error f
   | Ok out -> ( match parse_paginated out with Some l -> Ok l | None -> Error `Other)
 
 let get_one ~call purpose argv =
-  match call { Commands.purpose; argv } with
+  match call { Commands.purpose; account = None; argv } with
   | Error f -> Error f
   | Ok out when String.trim out = "" -> Ok `Null
   | Ok out -> ( match Jsonx.parse out with Some j -> Ok j | None -> Error `Other)
@@ -202,25 +202,43 @@ let gh_search acc ~call ~sleep author =
      counts are lower bounds.";
   participation acc ~call (commits @ prs)
 
+(* The call of one source's listing: its account, else the default (spec: forge accounts). *)
+let scoped (id : Identity.t) label call c =
+  let account =
+    match Identity.account_of_label id label with
+    | Some a -> Some a
+    | None -> id.gh_default_account
+  in
+  call (Commands.with_account account c)
+
 (* Listing order of the prototype: user, affiliation, organisations, collaborators,
    memberships, then the two searches; each step runs only when its source is declared. *)
 let github acc ~(id : Identity.t) ~call ~sleep =
   Option.iter
     (fun u ->
-      gh_listing acc ~call "gh-user"
+      gh_listing acc ~call:(scoped id "gh-user" call) "gh-user"
         (sprintf "users/%s/repos?type=all&per_page=100" (Commands.segment u)))
     id.gh_user;
   if id.gh_affiliation then
-    gh_listing acc ~call "gh-affiliation"
+    gh_listing acc
+      ~call:(scoped id "gh-affiliation" call)
+      "gh-affiliation"
       "user/repos?affiliation=owner,collaborator,organization_member&per_page=100";
-  List.iter (fun (o : Identity.org) -> gh_org acc ~id ~call o.org) id.gh_orgs;
+  List.iter
+    (fun (o : Identity.org) ->
+      gh_org acc ~id ~call:(scoped id ("gh-org:" ^ o.org) call) o.org)
+    id.gh_orgs;
   List.iter
     (fun c ->
-      gh_listing acc ~call "gh-collab"
+      gh_listing acc
+        ~call:(scoped id ("gh-collab:" ^ c) call)
+        "gh-collab"
         (sprintf "users/%s/repos?type=owner&per_page=100" (Commands.segment c)))
     id.gh_collabs;
-  if id.gh_memberships then member_orgs acc ~call;
-  Option.iter (gh_search acc ~call ~sleep) id.gh_search_author
+  if id.gh_memberships then member_orgs acc ~call:(scoped id "gh-memberships" call);
+  Option.iter
+    (gh_search acc ~call:(scoped id "gh-participation" call) ~sleep)
+    id.gh_search_author
 
 (* ------------------------------------------------------------ GitLab *)
 
@@ -312,7 +330,14 @@ let gitlab acc ~(id : Identity.t) ~call =
 
 (* ------------------------------------------------------------ add_local_extras *)
 
-let remote_metadata acc ~call key =
+let remote_metadata acc ~id ~call key =
+  let call c =
+    call
+      (Commands.with_account
+         (if String.starts_with ~prefix:"github:" key then Identity.account_for_key id key
+          else None)
+         c)
+  in
   let host, path =
     match String.index_opt key ':' with
     | Some i -> (String.sub key 0 i, String.sub key (i + 1) (String.length key - i - 1))
@@ -354,13 +379,13 @@ let local_row (c : Local_scan.checkout) ~unreachable =
 
 (* Local checkouts with his commits whose remote the listings missed, and local-only
    repositories he authored, become entries ([refresh.py:329-362]). *)
-let add_local_extras acc ~call local =
+let add_local_extras acc ~id ~call local =
   List.iter
     (fun (c : Local_scan.checkout) ->
       if (not c.worktree) && c.my_commits > 0 then
         let fetched =
           match c.remote_key with
-          | Some k when not (Hashtbl.mem acc.repos k) -> remote_metadata acc ~call k
+          | Some k when not (Hashtbl.mem acc.repos k) -> remote_metadata acc ~id ~call k
           | _ -> None
         in
         match (fetched, c.remote_key) with
@@ -388,7 +413,7 @@ let collect ~id ~call ~sleep ~dev_root =
   github acc ~id ~call ~sleep;
   gitlab acc ~id ~call;
   let local = match dev_root with Some d -> Local_scan.scan ~id ~call d | None -> [] in
-  add_local_extras acc ~call local;
+  add_local_extras acc ~id ~call local;
   let entries =
     Hashtbl.fold
       (fun _ (e, srcs) l ->

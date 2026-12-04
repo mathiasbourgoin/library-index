@@ -251,7 +251,10 @@ let scan_within_bytes files =
   go 0 [] files
 
 let from_local ~call ~cap t dir =
-  match call { Commands.purpose = Local_git; argv = Commands.git_ls_files_z dir } with
+  match
+    call
+      { Commands.purpose = Local_git; account = None; argv = Commands.git_ls_files_z dir }
+  with
   | Error `Not_found -> empty t From_local
   | Error f ->
       { (empty t From_local) with complete = false; failures = [ (Local_git, f) ] }
@@ -475,7 +478,7 @@ let gl_tree ~call ~sleep ~now ~budget t =
     (* A timeout or a server error is retried twice with a short backoff; a rate limit
        never is (the refresh already stops the program for the run). *)
     let rec go delays =
-      match call { Commands.purpose = Doc_tree; argv } with
+      match call { Commands.purpose = Doc_tree; account = None; argv } with
       | Error `Network when delays <> [] ->
           sleep (List.hd delays);
           go (List.tl delays)
@@ -533,6 +536,7 @@ let gh_tree ~call t =
     call
       {
         Commands.purpose = Doc_tree;
+        account = None;
         argv = Commands.gh_doc_tree ~full_name:t.full_name ~branch:t.default_branch;
       }
   with
@@ -572,7 +576,7 @@ let fetch_all ~call ~workers t jobs =
   let results = Hashtbl.create 16 in
   Pool.run ~workers jobs
     (fun (path, _, _) ->
-      (path, call { Commands.purpose = Doc_file; argv = file_argv t path }))
+      (path, call { Commands.purpose = Doc_file; account = None; argv = file_argv t path }))
     (function Ok (path, r) -> Hashtbl.replace results path r | Error _ -> ());
   List.map
     (fun ((path, _, _) as job) ->

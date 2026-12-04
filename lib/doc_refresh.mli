@@ -37,6 +37,7 @@ val local_dir : Yojson.Safe.t -> string option
 
 val run :
   Db.t ->
+  ?id:Identity.t ->
   call:Fetch.call ->
   now:Ptime.t ->
   full:bool ->
@@ -47,10 +48,12 @@ val run :
   ?key:string ->
   unit ->
   summary
-(** [run db ~call ~now ~full ~workers ~file_workers ?sleep ?tree_budget ?key ()] ingests
-    the documents of every eligible row (only of [key] when given). Repositories run on
-    [workers] threads, API file fetches of one repository on [file_workers] threads. A
-    failure keeps the repository's previous documents and adds a gap line
+(** [run db ?id ~call ~now ~full ~workers ~file_workers ?sleep ?tree_budget ?key ()]
+    ingests the documents of every eligible row (only of [key] when given). Repositories
+    run on [workers] threads, API file fetches of one repository on [file_workers]
+    threads. Every forge command of a repository runs as its account
+    ({!Identity.account_for_row} of [id], default {!Identity.empty}: none). A failure
+    keeps the repository's previous documents and adds a gap line
     ["<key>: docs <purpose> failed (<class>); previous documents kept"], or, when the
     forge tree listing stopped early ({!Doc_fetch.result.tree_gap}),
     ["<key>: docs tree listing incomplete after N pages (<reason>); previous documents

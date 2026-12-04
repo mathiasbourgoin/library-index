@@ -222,7 +222,7 @@ let trees_serialized () =
   let env = Fake_forge.env forge in
   let inflight = ref 0 and peak = ref 0 and lock = Mutex.create () in
   let slow : Proc.runner =
-   fun ~timeout argv ->
+   fun ?env:e ~timeout argv ->
     let tree =
       Re.execp (Re.compile (Re.str "/repository/tree")) (Fake_forge.key_of argv)
     in
@@ -231,7 +231,7 @@ let trees_serialized () =
           incr inflight;
           peak := max !peak !inflight);
       Unix.sleepf 0.01);
-    let r = env.run ~timeout argv in
+    let r = env.run ?env:e ~timeout argv in
     if tree then Mutex.protect lock (fun () -> decr inflight);
     r
   in
@@ -321,11 +321,11 @@ let timeout_mid_listing () =
   let n = ref 0 in
   let env = Fake_forge.env forge in
   let flaky : Proc.runner =
-   fun ~timeout argv ->
+   fun ?env:e ~timeout argv ->
     if Fake_forge.key_of argv = page_path "T1" && !n = 0 then (
       incr n;
       Error `Network)
-    else env.run ~timeout argv
+    else env.run ?env:e ~timeout argv
   in
   let r =
     Doc_fetch.run

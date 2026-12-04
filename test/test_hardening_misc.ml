@@ -54,6 +54,7 @@ let editor_keeps_comments_and_links () =
       campaign = false;
       campaign_prefix = false;
       deep = true;
+      account = None;
     }
   in
   let t, _ =

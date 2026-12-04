@@ -8,10 +8,28 @@ open Library_index
 type t = {
   table : (string, (string, Proc.failure) result) Hashtbl.t;
   mutable log : string array list;
+  mutable env_log : (string array * (string * string) list) list;
+  logins : (string, string) Hashtbl.t;  (** Account login to token (`gh auth token`). *)
+  gates : (string, string) Hashtbl.t;  (** API path to the only token that sees it. *)
   lock : Mutex.t;
 }
 
-let create () = { table = Hashtbl.create 64; log = []; lock = Mutex.create () }
+let create () =
+  {
+    table = Hashtbl.create 64;
+    log = [];
+    env_log = [];
+    logins = Hashtbl.create 4;
+    gates = Hashtbl.create 4;
+    lock = Mutex.create ();
+  }
+
+(* [account t login token]: `gh auth token --user login` prints [token]. *)
+let account t login token = Hashtbl.replace t.logins login token
+
+(* [gate t path token]: [path] answers only to a call whose GH_TOKEN is [token]; any other
+   caller (another account, or none) gets a 404, as a private repository would. *)
+let gate t path token = Hashtbl.replace t.gates path token
 
 let key_of argv =
   match argv.(0) with
@@ -26,13 +44,38 @@ let fail t path f =
 let json t path j = ok t path (Yojson.Safe.to_string j)
 
 let runner t : Proc.runner =
- fun ~timeout:_ argv ->
+ fun ?(env = []) ~timeout:_ argv ->
   Mutex.protect t.lock (fun () ->
       t.log <- argv :: t.log;
-      Option.value (Hashtbl.find_opt t.table (key_of argv)) ~default:(Error `Not_found))
+      t.env_log <- (argv, env) :: t.env_log;
+      match Array.to_list argv with
+      | [ "gh"; "auth"; "token"; "--user"; login ] -> (
+          match Hashtbl.find_opt t.logins login with
+          | Some tok -> Ok (tok ^ "\n")
+          | None -> Error `Other)
+      | _ -> (
+          let k = key_of argv in
+          match Hashtbl.find_opt t.gates k with
+          | Some tok when List.assoc_opt "GH_TOKEN" env <> Some tok -> Error `Not_found
+          | _ -> Option.value (Hashtbl.find_opt t.table k) ~default:(Error `Not_found)))
+
+(* Every call with the environment overrides it carried, in order. *)
+let calls_with_env t = Mutex.protect t.lock (fun () -> List.rev t.env_log)
+
+(* The GH_TOKEN a call to [path] carried (one entry per call; [None]: no override). *)
+let tokens_for t path =
+  List.filter_map
+    (fun (a, env) ->
+      if key_of a = path then Some (List.assoc_opt "GH_TOKEN" env) else None)
+    (calls_with_env t)
 
 let calls t = Mutex.protect t.lock (fun () -> List.rev t.log)
-let reset_log t = Mutex.protect t.lock (fun () -> t.log <- [])
+
+let reset_log t =
+  Mutex.protect t.lock (fun () ->
+      t.log <- [];
+      t.env_log <- [])
+
 let called t path = List.exists (fun a -> key_of a = path) (calls t)
 
 let called_matching t sub =

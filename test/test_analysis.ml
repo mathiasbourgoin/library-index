@@ -348,7 +348,7 @@ let hook () =
   Alcotest.(check int) "external: not considered" 0 s.considered;
   (* A failing runner never raises. *)
   Db.run ctx.db "UPDATE repos SET role = 'owner' WHERE key = ?" [ Db.text key ];
-  let failing ~timeout:_ _ = Error `Other in
+  let failing ?env:_ ~timeout:_ _ = Error `Other in
   let s = Analysis.refresh_hook ctx ~run:failing in
   Alcotest.(check int) "unreadable HEAD: not analysed" 0 s.analysed
 

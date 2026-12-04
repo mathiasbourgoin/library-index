@@ -25,6 +25,7 @@ let source_identity () =
       include_subgroups = true;
       confidential = Not_confidential;
       campaign_prefix = false;
+      account = None;
     }
   in
   let id = Identity.for_source base src in

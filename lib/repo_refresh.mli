@@ -111,12 +111,14 @@ val search_for : (string * int) list * (string * int) list -> Yojson.Safe.t -> i
     lowercased [full_name]), [(0, 0)] for other hosts. *)
 
 val current_metadata :
+  id:Identity.t ->
   call:Fetch.call ->
   Yojson.Safe.t ->
   (Yojson.Safe.t * string option, Proc.failure) Stdlib.result
-(** [current_metadata ~call stored_row] is the listing-equivalent row of a stored repo
+(** [current_metadata ~id ~call stored_row] is the listing-equivalent row of a stored repo
     (the stored row overlaid with fresh metadata: [repos/o/r] or [projects/<id|path>]; for
-    a [local:] row the checkout's last commit) and the GitLab [readme_url]. *)
+    a [local:] row the checkout's last commit) and the GitLab [readme_url]. The commands
+    run as the row's account ({!Identity.account_for_row}). *)
 
 (** {2 The [refresh --repo] / MCP entry point} *)
 

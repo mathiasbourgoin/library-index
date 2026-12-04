@@ -67,9 +67,9 @@ let mixed_env forge =
   {
     (Fake_forge.env forge) with
     run =
-      (fun ~timeout argv ->
-        if Array.length argv > 0 && argv.(0) = "git" then Proc.run ~timeout argv
-        else fake ~timeout argv);
+      (fun ?env ~timeout argv ->
+        if Array.length argv > 0 && argv.(0) = "git" then Proc.run ?env ~timeout argv
+        else fake ?env ~timeout argv);
   }
 
 let ingest ?(full = false) ?key (ctx : Ctx.t) env =

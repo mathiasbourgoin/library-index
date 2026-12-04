@@ -49,6 +49,7 @@ type source = {
   include_subgroups : bool;
   confidential : confidential;
   campaign_prefix : bool;
+  account : string option;
 }
 
 type repo = {
@@ -60,6 +61,7 @@ type repo = {
   campaign : bool;
   campaign_prefix : bool;
   deep : bool;
+  account : string option;
 }
 
 type owner = {
@@ -96,8 +98,11 @@ type render = {
   fixed_gaps : string list option;
 }
 
+type accounts = { github : string option }
+
 type t = {
   owner : owner;
+  accounts : accounts;
   render : render;
   sources : source list;
   repos : repo list;
@@ -139,9 +144,12 @@ let empty_classify =
     domains = None;
   }
 
+let empty_accounts = { github = None }
+
 let empty =
   {
     owner = empty_owner;
+    accounts = empty_accounts;
     render = empty_render;
     sources = [];
     repos = [];
@@ -205,6 +213,16 @@ let owner_of path v =
   let* gitlab_me_names = field path t "gitlab_me_names" strings [] in
   let* gitlab_email_fragments = field path t "gitlab_email_fragments" strings [] in
   Ok { display_name; author_regex; gitlab_me_names; gitlab_email_fragments }
+
+let account_of path = function
+  | Otoml.TomlString s -> Account.check s |> Result.map_error (fun e -> path ^ ": " ^ e)
+  | _ -> type_error path "a string"
+
+let accounts_of path v =
+  let* t = as_table path v in
+  let* () = check_keys path [ "github" ] t in
+  let* github = field path t "github" (some account_of) None in
+  Ok { github }
 
 let render_of path v =
   let* t = as_table path v in
@@ -270,6 +288,17 @@ let source_keys =
     "include_subgroups";
     "confidential";
     "campaign_prefix";
+    "account";
+  ]
+
+let github_kinds =
+  [
+    Github_user;
+    Github_org;
+    Github_affiliation;
+    Github_collab;
+    Github_memberships;
+    Github_search;
   ]
 
 let kind_name k = fst (List.find (fun (_, v) -> v = k) kind_names)
@@ -300,7 +329,24 @@ let source_of path v =
     then Error (path ^ ": confidential / campaign_prefix need an owner or a local root")
     else Ok ()
   in
-  Ok { kind; name; host; own; probe; include_subgroups; confidential; campaign_prefix }
+  let* account = field path t "account" (some account_of) None in
+  let* () =
+    if account <> None && not (List.mem kind github_kinds) then
+      Error (path ^ ": 'account' is supported on GitHub sources only")
+    else Ok ()
+  in
+  Ok
+    {
+      kind;
+      name;
+      host;
+      own;
+      probe;
+      include_subgroups;
+      confidential;
+      campaign_prefix;
+      account;
+    }
 
 let repo_keys =
   [
@@ -312,6 +358,7 @@ let repo_keys =
     "campaign";
     "campaign_prefix";
     "deep";
+    "account";
   ]
 
 let repo_of path v =
@@ -329,7 +376,31 @@ let repo_of path v =
   let* campaign = field path t "campaign" bool false in
   let* campaign_prefix = field path t "campaign_prefix" bool false in
   let* deep = field path t "deep" bool false in
-  Ok { target; key; ownership; own; confidential; campaign; campaign_prefix; deep }
+  let* account = field path t "account" (some account_of) None in
+  let* () =
+    let github k = String.starts_with ~prefix:"github:" (String.lowercase_ascii k) in
+    (* The target must itself be a GitHub URL (a local path is refused even when its
+       [key] says github:...), and so must the key when there is one. *)
+    let ok =
+      (match Remote.norm_remote target with Some k -> github k | None -> false)
+      && match key with Some k -> github k | None -> true
+    in
+    if account <> None && not ok then
+      Error (path ^ ": 'account' is supported on GitHub repositories only")
+    else Ok ()
+  in
+  Ok
+    {
+      target;
+      key;
+      ownership;
+      own;
+      confidential;
+      campaign;
+      campaign_prefix;
+      deep;
+      account;
+    }
 
 let derived_domain_of path v =
   let* t = as_table path v in
@@ -401,9 +472,12 @@ let at_most_one kind label sources =
 let of_toml = function
   | Otoml.TomlTable top ->
       let* () =
-        check_keys "sources.toml" [ "owner"; "render"; "source"; "repo"; "classify" ] top
+        check_keys "sources.toml"
+          [ "owner"; "accounts"; "render"; "source"; "repo"; "classify" ]
+          top
       in
       let* owner = field "" top "owner" owner_of empty_owner in
+      let* accounts = field "" top "accounts" accounts_of empty_accounts in
       let* render = field "" top "render" render_of empty_render in
       let* sources = field "" top "source" (list source_of) [] in
       let* repos = field "" top "repo" (list repo_of) [] in
@@ -411,7 +485,7 @@ let of_toml = function
       let* () = at_most_one Github_user "github-user" sources in
       let* () = at_most_one Gitlab_user "gitlab-user" sources in
       let* () = at_most_one Github_search "github-search" sources in
-      Ok { owner; render; sources; repos; classify }
+      Ok { owner; accounts; render; sources; repos; classify }
   | _ -> Error "sources.toml: expected a table"
 
 (* Error paths built by [field] start with "." at top level. *)
@@ -481,6 +555,9 @@ let names t =
       t.owner.gitlab_email_fragments;
       source_names;
       List.concat_map repo_names t.repos;
+      Option.to_list t.accounts.github;
+      List.filter_map (fun (s : source) -> s.account) t.sources;
+      List.filter_map (fun (r : repo) -> r.account) t.repos;
       c.mirror_exempt_owners;
       c.major_contributor_owners;
       c.org_member_owners;

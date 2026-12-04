@@ -89,6 +89,7 @@ let repo target key : Config.repo =
     campaign = false;
     campaign_prefix = false;
     deep = false;
+    account = None;
   }
 
 let config_edit () =

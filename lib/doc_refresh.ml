@@ -179,7 +179,8 @@ let record db ~now c (r : Doc_fetch.result) =
           e
         :: c.gaps
 
-let run db ~call ~now ~full ~workers ~file_workers ?sleep ?tree_budget ?key () =
+let run db ?(id = Identity.empty) ~call ~now ~full ~workers ~file_workers ?sleep
+    ?tree_budget ?key () =
   let now = Ctx.rfc3339 now in
   let c =
     {
@@ -209,8 +210,37 @@ let run db ~call ~now ~full ~workers ~file_workers ?sleep ?tree_budget ?key () =
         c.gaps <- Printf.sprintf "docs listing failed (%s)" e :: c.gaps;
         []
   in
-  Pool.run ~workers targets
-    (Doc_fetch.run ?sleep ?tree_budget ~call ~full ~workers:file_workers) (function
+  (* Each repository's documents are read as its account (spec: forge accounts); the rows
+     are read here, in the calling thread, before the workers start, and only when some
+     account is configured. A row that cannot be read is a gap and its documents are not
+     fetched: it never falls back to the ambient account. *)
+  let jobs =
+    List.filter_map
+      (fun (t : Doc_fetch.target) ->
+        if not (Identity.binds_accounts id) then Some (t, None)
+        else
+          match
+            Errors.guard (fun () ->
+                Ok
+                  (Option.bind
+                     (Import_raw.row_of_db db t.key)
+                     (Identity.account_for_row id)))
+          with
+          | Ok account -> Some (t, account)
+          | Error e ->
+              c.gaps <-
+                Printf.sprintf
+                  "%s: docs account lookup failed (%s); previous documents kept" t.key e
+                :: c.gaps;
+              None)
+      targets
+  in
+  let job ((t : Doc_fetch.target), account) =
+    Doc_fetch.run ?sleep ?tree_budget
+      ~call:(fun c -> call (Commands.with_account account c))
+      ~full ~workers:file_workers t
+  in
+  Pool.run ~workers jobs job (function
     | Ok r -> record db ~now c r
     | Error _ -> c.gaps <- "a document fetch failed (internal error)" :: c.gaps);
   {

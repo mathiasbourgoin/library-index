@@ -13,7 +13,12 @@ type purpose =
   | Doc_tree
   | Doc_file
 
-type t = { purpose : purpose; argv : string array }
+type t = { purpose : purpose; argv : string array; account : string option }
+
+(* Only [gh] commands run as an account: local git and every other command are never
+   bound, so they run exactly as without accounts. *)
+let with_account account c =
+  if Array.length c.argv > 0 && c.argv.(0) = "gh" then { c with account } else c
 
 let purpose_name = function
   | Listing -> "listing"
@@ -182,7 +187,7 @@ let gh_contrib_target ~(id : Identity.t) r =
   || collab
 
 let gl_contrib_target r = r.gl_contributed || r.mrs > 0 || List.mem "gl-user" r.sources
-let cmd purpose argv = { purpose; argv }
+let cmd purpose argv = { purpose; argv; account = None }
 let gl_project r = gl_project_path ~id:r.gl_id ~full_name:r.full_name
 
 let metadata_plan ~id r (d : Decision.t) =
