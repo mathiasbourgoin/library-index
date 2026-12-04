@@ -312,7 +312,7 @@ let stored_search db =
 
 let docs_step (ctx : Ctx.t) env ~call ~now ~full key =
   Doc_refresh.run ctx.db ~id:ctx.identity ~call ~now ~full ~workers:1
-    ~file_workers:env.workers ~key ()
+    ~file_workers:env.workers ~sleep:env.sleep ~key ()
 
 let with_docs (rep : report) (d : Doc_refresh.summary) =
   let gaps = rep.gaps @ d.gaps in

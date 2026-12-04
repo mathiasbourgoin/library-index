@@ -150,9 +150,11 @@ let write_one db ~now c (r : Doc_fetch.result) =
         Ok ()))
 
 let gap_of (r : Doc_fetch.result) =
-  match r.failures with
-  | [] -> None
-  | (p, f) :: _ ->
+  match (r.tree_gap, r.failures) with
+  | Some m, _ ->
+      Some (Printf.sprintf "%s: docs %s; previous documents kept" r.target.key m)
+  | None, [] -> None
+  | None, (p, f) :: _ ->
       Some
         (Printf.sprintf "%s: docs %s failed (%s); previous documents kept" r.target.key
            (Commands.purpose_name p) (Proc.describe f))
@@ -177,7 +179,8 @@ let record db ~now c (r : Doc_fetch.result) =
           e
         :: c.gaps
 
-let run db ?(id = Identity.empty) ~call ~now ~full ~workers ~file_workers ?key () =
+let run db ?(id = Identity.empty) ~call ~now ~full ~workers ~file_workers ?sleep
+    ?tree_budget ?key () =
   let now = Ctx.rfc3339 now in
   let c =
     {
@@ -233,7 +236,7 @@ let run db ?(id = Identity.empty) ~call ~now ~full ~workers ~file_workers ?key (
       targets
   in
   let job ((t : Doc_fetch.target), account) =
-    Doc_fetch.run
+    Doc_fetch.run ?sleep ?tree_budget
       ~call:(fun c -> call (Commands.with_account account c))
       ~full ~workers:file_workers t
   in

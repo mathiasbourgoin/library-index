@@ -204,7 +204,7 @@ let run (ctx : Ctx.t) env ~dev_root ~full =
       in
       let docs =
         Doc_refresh.run ctx.db ~id:ctx.identity ~call ~now ~full ~workers:env.workers
-          ~file_workers:1 ()
+          ~file_workers:1 ~sleep:env.sleep ()
       in
       let* () = append_gaps ctx.db gaps docs.gaps in
       let failures = failures @ docs.gaps in
