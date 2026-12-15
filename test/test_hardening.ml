@@ -324,7 +324,7 @@ let unregister_created_but_curated () =
   Alcotest.(check string) "used row kept" "kept" (to_str (member "row" r2))
 
 (* A failed sources.toml write leaves the DB unchanged (rolled back). The write is made to
-   fail by a directory occupying the editor's temporary file name (works as root too). *)
+   fail at rename by a directory occupying the target path (works as root too). *)
 let unregister_consistent () =
   let ctx = data_ctx () in
   let forge = Fake_forge.create () in
@@ -335,14 +335,15 @@ let unregister_consistent () =
     (ok_or_fail
        (Ops.register_repo ctx (F.mixed_env forge) (`Assoc [ ("target", `String target) ])));
   let before = config_text ctx in
-  let blocker =
-    Filename.concat ctx.data_dir
-      (Printf.sprintf ".%s.tmp.%d" Config.file_name (Unix.getpid ()))
-  in
-  Unix.mkdir blocker 0o700;
+  let config = Filename.concat ctx.data_dir Config.file_name in
+  let backup = config ^ ".test-backup" in
+  Unix.rename config backup;
+  Unix.mkdir config 0o700;
   let r =
     Fun.protect
-      ~finally:(fun () -> Unix.rmdir blocker)
+      ~finally:(fun () ->
+        Unix.rmdir config;
+        Unix.rename backup config)
       (fun () -> Ops.unregister_repo ctx (`Assoc [ ("target", `String target) ]))
   in
   Alcotest.(check bool) "error reported" true (Result.is_error r);
@@ -353,6 +354,80 @@ let unregister_consistent () =
   (* Without the blocker the same call succeeds and deletes the registration-only row. *)
   let r = ok_or_fail (Ops.unregister_repo ctx (`Assoc [ ("target", `String target) ])) in
   Alcotest.(check string) "deleted" "deleted" (to_str (member "row" r))
+
+let unregister_directory_sync_failure () =
+  let ctx = data_ctx () in
+  let forge = Fake_forge.create () in
+  let fn = "outside-dev/durability" in
+  Fake_forge.json forge ("repos/" ^ fn) (Fake_forge.gh_repo fn);
+  let target = "https://github.com/" ^ fn in
+  ignore
+    (ok_or_fail
+       (Ops.register_repo ctx (F.mixed_env forge) (`Assoc [ ("target", `String target) ])));
+  let before = config_text ctx in
+  let operations =
+    Fsio.For_testing.
+      {
+        write_all;
+        fsync_file = Unix.fsync;
+        rename = Unix.rename;
+        fsync_directory = (fun _ -> raise (Failure "injected directory sync failure"));
+      }
+  in
+  let r =
+    Config_edit.For_testing.with_operations operations (fun () ->
+        Ops.unregister_repo ctx (`Assoc [ ("target", `String target) ]))
+  in
+  Alcotest.(check bool) "error reported" true (Result.is_error r);
+  Alcotest.(check string) "published config restored" before (config_text ctx);
+  Alcotest.(check (option string))
+    "DB transaction rolled back" (Some "1")
+    (scalar ctx "SELECT registered FROM repos WHERE key = ?" ("github:" ^ fn))
+
+let directory_sync_failure_operations () =
+  Fsio.For_testing.
+    {
+      write_all;
+      fsync_file = Unix.fsync;
+      rename = Unix.rename;
+      fsync_directory = (fun _ -> raise (Failure "injected directory sync failure"));
+    }
+
+let register_repo_directory_sync_failure () =
+  let ctx = data_ctx () in
+  let forge = Fake_forge.create () in
+  let fn = "outside-dev/register-durability" in
+  Fake_forge.json forge ("repos/" ^ fn) (Fake_forge.gh_repo fn);
+  let before = config_text ctx in
+  let r =
+    Config_edit.For_testing.with_operations (directory_sync_failure_operations ())
+      (fun () ->
+        Ops.register_repo ctx (F.mixed_env forge)
+          (`Assoc [ ("target", `String ("https://github.com/" ^ fn)) ]))
+  in
+  Alcotest.(check bool) "error reported" true (Result.is_error r);
+  Alcotest.(check string) "config restored" before (config_text ctx);
+  Alcotest.(check (option string))
+    "no DB row" None
+    (scalar ctx "SELECT registered FROM repos WHERE key = ?" ("github:" ^ fn))
+
+let register_source_directory_sync_failure () =
+  let ctx = data_ctx () in
+  let forge = Fake_forge.create () in
+  let before = config_text ctx in
+  let rows_before = scalar ctx "SELECT COUNT(*) FROM repos WHERE key <> ?" "" in
+  let r =
+    Config_edit.For_testing.with_operations (directory_sync_failure_operations ())
+      (fun () ->
+        Ops.register_source ctx (F.mixed_env forge)
+          (`Assoc
+             [ ("kind", `String "github-org"); ("name", `String "durability-example") ]))
+  in
+  Alcotest.(check bool) "error reported" true (Result.is_error r);
+  Alcotest.(check string) "config restored" before (config_text ctx);
+  Alcotest.(check (option string))
+    "no source rows ingested" rows_before
+    (scalar ctx "SELECT COUNT(*) FROM repos WHERE key <> ?" "")
 
 let migration_v3 () =
   let ctx = empty_ctx () in
@@ -386,6 +461,10 @@ let () =
           Alcotest.test_case "flags merged, comment kept" `Quick source_merge;
           Alcotest.test_case "missing local root" `Quick local_root_missing;
           Alcotest.test_case "deadline" `Quick source_deadline;
+          Alcotest.test_case "register repo directory sync failure" `Quick
+            register_repo_directory_sync_failure;
+          Alcotest.test_case "register source directory sync failure" `Quick
+            register_source_directory_sync_failure;
         ] );
       ( "unregister",
         [
@@ -393,6 +472,8 @@ let () =
           Alcotest.test_case "curated registered row kept" `Quick
             unregister_created_but_curated;
           Alcotest.test_case "DB and config consistent" `Quick unregister_consistent;
+          Alcotest.test_case "directory sync failure" `Quick
+            unregister_directory_sync_failure;
           Alcotest.test_case "schema 3 to 4" `Quick migration_v3;
         ] );
     ]

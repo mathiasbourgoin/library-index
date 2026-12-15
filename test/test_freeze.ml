@@ -305,7 +305,11 @@ let dangling_symlink () =
   Unix.mkdir real 0o700;
   let link = Filename.concat dir "sources.toml" in
   Unix.symlink "real/sources.toml" link;
-  ignore (ok_or_fail (Config_edit.write_atomic link "[owner]\n"));
+  ignore
+    (ok_or_fail
+       (Result.map_error
+          (function Config_edit.Not_published e | Published_but_not_durable e -> e)
+          (Config_edit.write_atomic link "[owner]\n")));
   Alcotest.(check bool) "link kept" true ((Unix.lstat link).st_kind = Unix.S_LNK);
   Alcotest.(check string)
     "target written" "[owner]\n"

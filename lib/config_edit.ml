@@ -266,15 +266,35 @@ let rec link_target ?(hops = 0) path =
 (* A symlinked sources.toml is edited through the link: the temporary file is created
    beside the link's target and renamed over it, with the target's permissions (0600 for
    a target that does not exist yet). The link itself is never replaced. *)
+type write_error = Not_published of string | Published_but_not_durable of string
+
+let write_operations = ref None
+
 let write_atomic path text =
   match link_target path with
-  | exception Unix.Unix_error _ -> Error (Printf.sprintf "cannot write %s" path)
+  | exception Unix.Unix_error _ ->
+      Error (Not_published (Printf.sprintf "cannot write %s" path))
   | target -> (
       let perm = try (Unix.stat target).st_perm with Unix.Unix_error _ -> 0o600 in
-      match Fsio.atomic_write ~perm target text with
+      match
+        match !write_operations with
+        | None -> Fsio.atomic_write ~perm target text
+        | Some operations ->
+            Fsio.For_testing.atomic_write_with operations ~perm target text
+      with
       | () -> Ok ()
+      | exception Fsio.Published_but_not_durable _ ->
+          Error
+            (Published_but_not_durable (Printf.sprintf "cannot durably write %s" path))
       | exception (Sys_error _ | Unix.Unix_error _) ->
-          Error (Printf.sprintf "cannot write %s" path))
+          Error (Not_published (Printf.sprintf "cannot write %s" path)))
+
+module For_testing = struct
+  let with_operations operations f =
+    let previous = !write_operations in
+    write_operations := Some operations;
+    Fun.protect ~finally:(fun () -> write_operations := previous) f
+end
 
 let lock_file = ".sources.toml.lock"
 
