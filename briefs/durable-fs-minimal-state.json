@@ -1,7 +1,7 @@
 {
   "task": "durable-fs-minimal",
   "mode": "full",
-  "current_phase": "implement",
+  "current_phase": "qa",
   "events": [
     {
       "phase": "intake",
@@ -38,6 +38,36 @@
       "outcome": "COMPLETED",
       "at": "2026-12-16T06:35:00+01:00",
       "by": "roster-implement"
+    },
+    {
+      "phase": "review",
+      "outcome": "GO",
+      "at": "2026-12-16T06:45:00+01:00",
+      "by": "roster-review"
+    },
+    {
+      "phase": "qa",
+      "outcome": "NO-GO",
+      "at": "2026-12-16T06:48:00+01:00",
+      "by": "roster-qa"
+    },
+    {
+      "phase": "implement",
+      "outcome": "COMPLETED",
+      "at": "2026-12-16T06:52:00+01:00",
+      "by": "roster-implement"
+    },
+    {
+      "phase": "review",
+      "outcome": "GO",
+      "at": "2026-12-16T06:55:00+01:00",
+      "by": "roster-review"
+    },
+    {
+      "phase": "qa",
+      "outcome": "GO",
+      "at": "2026-12-16T07:00:00+01:00",
+      "by": "roster-qa"
     }
   ]
 }

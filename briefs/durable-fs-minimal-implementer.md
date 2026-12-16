@@ -30,9 +30,9 @@ Do not add baker serialization/policy, signer protocols, Windows claims, or the 
 ## Quality gates
 
 ```bash
-dune exec test/test_durable_fs.exe -- test durable-fs atomic-write
-dune exec test/test_durable_fs.exe -- test durable-fs typed-read-and-paths
-dune exec test/test_durable_fs.exe -- test durable-fs process-lock
+sh checks/check-durable-fs.sh atomic-write
+sh checks/check-durable-fs.sh typed-read-and-paths
+sh checks/check-durable-fs.sh process-lock
 dune build @durable_fs_consumer
 dune build
 dune runtest

@@ -157,9 +157,9 @@ As an Octez consumer, I want a separately linkable Unix-only package so that dur
 
 ## Runnable Checks
 
-- CHECK-1 [AC-1, AC-2, AC-3]: `dune exec test/test_durable_fs.exe -- test durable-fs atomic-write` → exit 0 with injected pre/post-publication boundaries passing.
-- CHECK-2 [AC-4, AC-5, AC-6]: `dune exec test/test_durable_fs.exe -- test durable-fs typed-read-and-paths` → exit 0 for missing/corrupt/I/O/symlink/escape matrix.
-- CHECK-3 [AC-7, AC-8, AC-9]: `dune exec test/test_durable_fs.exe -- test durable-fs process-lock` → exit 0 for real subprocess contention, release, termination, and mismatched-handle cases.
+- CHECK-1 [AC-1, AC-2, AC-3]: `sh checks/check-durable-fs.sh atomic-write` → exit 0 with injected pre/post-publication boundaries passing.
+- CHECK-2 [AC-4, AC-5, AC-6]: `sh checks/check-durable-fs.sh typed-read-and-paths` → exit 0 for missing/corrupt/I/O/symlink/escape matrix.
+- CHECK-3 [AC-7, AC-8, AC-9]: `sh checks/check-durable-fs.sh process-lock` → exit 0 for real subprocess contention, release, termination, and mismatched-handle cases.
 - CHECK-4 [AC-10]: `dune build @durable_fs_consumer` → exit 0 and standalone consumer closure contains only durable library plus stdlib/Unix.
 - CHECK-5 [AC-11]: `dune build && dune runtest && dune build @fmt` → exit 0 for the complete repository.
 

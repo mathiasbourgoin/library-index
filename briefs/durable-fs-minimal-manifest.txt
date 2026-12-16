@@ -20,6 +20,7 @@ test/test_durable_fs.ml
 examples/durable_fs_consumer/
 durable_fs.opam
 durable_fs.opam.template
+checks/check-durable-fs.sh
 briefs/
 specs/durable-fs-minimal.md
 skills-meta/friction.jsonl

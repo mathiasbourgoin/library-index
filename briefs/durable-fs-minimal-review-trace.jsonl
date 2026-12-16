@@ -1,3 +1,8 @@
 {"round":1,"specialist":"spec-compliance","result":"NO-GO","findings":["protected-publication-check-vacuous"]}
 {"round":1,"specialist":"security","result":"NO-GO","findings":["lock-symlink-follow"]}
 {"round":1,"specialist":"code-quality","result":"GO","findings":[]}
+{"round":2,"specialist":"spec-compliance","result":"GO","findings":[]}
+{"round":2,"specialist":"security","result":"GO","findings":[]}
+{"round":2,"specialist":"code-quality","result":"GO","findings":[]}
+{"round":3,"specialist":"spec-compliance","result":"GO","findings":[]}
+{"round":3,"specialist":"security","result":"GO","findings":[]}
