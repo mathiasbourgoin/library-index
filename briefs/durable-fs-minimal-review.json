@@ -1,0 +1,37 @@
+{
+  "status": "GO",
+  "round": 3,
+  "assurance": "full",
+  "findings": [
+    {
+      "id": "lock-symlink-follow",
+      "severity": "HIGH",
+      "category": "security",
+      "status": "RESOLVED",
+      "file": "durable_fs/durable_fs.ml",
+      "line": 133,
+      "summary": "The derived .lock pathname is opened without rejecting an existing symlink, so a safe target can acquire authority on an attacker-chosen inode outside the safe root.",
+      "fix": "lstat and reject non-regular/symlink lock paths before open; verify the opened descriptor identity matches the validated inode, and add an authentic symlink-lock rejection check."
+    },
+    {
+      "id": "protected-publication-check-vacuous",
+      "severity": "HIGH",
+      "category": "test",
+      "status": "RESOLVED",
+      "file": "test/test_durable_fs.ml",
+      "line": 83,
+      "summary": "The new suite has no atomic-write group although CHECK-1 invokes it, and protected_write's Published_uncertain mapping is never exercised.",
+      "fix": "Add a real protected atomic-write fault-injection seam/test that proves pre-publication errors versus Published_uncertain, and make CHECK-1 executable."
+    }
+  ],
+  "failed_acs": [],
+  "no_go_reason": null,
+  "commands": [
+    {"command":"dune build","exit":0},
+    {"command":"dune runtest","exit":0},
+    {"command":"dune build @fmt","exit":0},
+    {"command":"git diff --check","exit":0}
+  ],
+  "escalation_needed": false,
+  "notes": "Bounded POSIX/cooperating-writer contract accepted. QA command-schema repair independently reran all checks. Hostile component substitution requiring descriptor-relative C stubs remains explicitly out of scope."
+}

@@ -72,7 +72,10 @@ let editor_keeps_comments_and_links () =
   F.write_file real "a = 1\n";
   Unix.chmod real 0o640;
   Unix.symlink real link;
-  ok_or_fail (Config_edit.write_atomic link "b = 2\n");
+  ok_or_fail
+    (Result.map_error
+       (function Config_edit.Not_published e | Published_but_not_durable e -> e)
+       (Config_edit.write_atomic link "b = 2\n"));
   Alcotest.(check bool) "still a link" true ((Unix.lstat link).st_kind = Unix.S_LNK);
   Alcotest.(check string) "target written" "b = 2\n" (read_file real);
   Alcotest.(check int) "mode kept" 0o640 (Unix.stat real).st_perm

@@ -1,0 +1,7 @@
+(executable
+ (name main)
+ (libraries durable_fs unix))
+
+(alias
+ (name durable_fs_consumer)
+ (deps main.exe))

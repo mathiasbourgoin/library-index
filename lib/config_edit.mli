@@ -47,12 +47,18 @@ val remove :
 val read : string -> (string, string) result
 (** [read path] is the file's content, [""] when it does not exist. *)
 
-val write_atomic : string -> string -> (unit, string) result
+type write_error = Not_published of string | Published_but_not_durable of string
+
+val write_atomic : string -> string -> (unit, write_error) result
 (** [write_atomic path text] writes [text] to a temporary file, flushes it to disk and
     renames it over [path] ({!Fsio.atomic_write}). A symlinked [path] is resolved first,
     through every link of the chain and also when the last link dangles: the links are
     kept and their target is written (temporary file beside the target). The target's
     permissions are kept, else [0o600]. *)
+
+module For_testing : sig
+  val with_operations : Fsio.For_testing.operations -> (unit -> 'a) -> 'a
+end
 
 val lock_file : string
 (** [".sources.toml.lock"], in the data directory. *)

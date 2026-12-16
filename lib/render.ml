@@ -54,6 +54,10 @@ let write_notes ~notes_dir ~now html =
     let name = notes_file_name now in
     match atomic_write (Filename.concat notes_dir name) html with
     | () -> Ok (Filename.concat notes_dir name, delete_stale ~notes_dir ~keep:name ())
+    | exception Fsio.Published_but_not_durable _ ->
+        Ok
+          ( Filename.concat notes_dir name,
+            ([], [ "notes page was published but its directory sync failed" ]) )
     | exception (Sys_error _ | Unix.Unix_error _) ->
         Error "notes directory not writable; only INDEX.md was written"
 

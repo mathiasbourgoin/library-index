@@ -57,9 +57,14 @@ let remove_consistently (ctx : Ctx.t) table ~pred ~db_change ~absent =
           match
             Db.with_txn ctx.db (fun () ->
                 let* v = db_change id in
-                let* () = Config_edit.write_atomic path text' in
-                written := true;
-                Ok v)
+                match Config_edit.write_atomic path text' with
+                | Ok () ->
+                    written := true;
+                    Ok v
+                | Error (Not_published e) -> Error e
+                | Error (Published_but_not_durable e) ->
+                    written := true;
+                    Error e)
           with
           | Ok _ as ok -> ok
           | Error _ as e ->

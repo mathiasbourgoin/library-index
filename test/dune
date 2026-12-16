@@ -34,7 +34,8 @@
   test_hardening_refresh
   test_import
   test_freeze
-  test_tree_pagination)
+  test_tree_pagination
+  test_fsio)
  (modules
   test_migration
   test_db
@@ -65,7 +66,8 @@
   test_hardening_refresh
   test_import
   test_freeze
-  test_tree_pagination)
+  test_tree_pagination
+  test_fsio)
  (libraries
   library_index
   test_support
@@ -95,3 +97,8 @@
   (env_var LIBRARY_INDEX_DATA)
   (env_var XDG_DATA_HOME)
   (env_var HOME)))
+
+(test
+ (name test_durable_fs)
+ (modules test_durable_fs)
+ (libraries durable_fs alcotest unix))

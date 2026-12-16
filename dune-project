@@ -34,3 +34,10 @@
    (= 0.1.0))
   ocaml-manifest
   (alcotest :with-test)))
+
+(package
+ (name durable_fs)
+ (synopsis "Minimal POSIX durable-state file primitives")
+ (description "Atomic directory-durable replacement, typed reads, safe targets and process locks with only Unix/stdlib dependencies.")
+ (depends
+  (ocaml (>= 5.3.0))))

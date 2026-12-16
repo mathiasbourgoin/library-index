@@ -31,8 +31,12 @@ let edit_config (ctx : Ctx.t) table ~pred ~block =
       let path = config_path ctx in
       let* text = Config_edit.read path in
       let* text', outcome = Config_edit.upsert text table ~pred ~block in
-      let* () = Config_edit.write_atomic path text' in
-      Ok outcome)
+      match Config_edit.write_atomic path text' with
+      | Ok () -> Ok outcome
+      | Error (Not_published e) -> Error e
+      | Error (Published_but_not_durable e) ->
+          ignore (Config_edit.write_atomic path text);
+          Error e)
 
 let created_name = function
   | Config_edit.Created -> "created"
