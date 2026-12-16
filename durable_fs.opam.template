@@ -1,0 +1,2 @@
+synopsis: "Minimal POSIX durable-state file primitives"
+description: "Atomic directory-durable replacement, typed reads, safe targets and process locks with only Unix/stdlib dependencies."

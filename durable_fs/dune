@@ -1,0 +1,4 @@
+(library
+ (name durable_fs)
+ (public_name durable_fs)
+ (libraries unix))

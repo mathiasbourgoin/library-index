@@ -1,0 +1,11 @@
+{
+  "task": "durable-fs-minimal",
+  "mode": "full",
+  "schema_version": "1.0",
+  "steps": [
+    {"id":"step-1","skill":"roster-implement","inputs":["briefs/durable-fs-minimal-implementer.md"],"outputs":["durable_fs/"],"hook":false},
+    {"id":"step-2","skill":"roster-review","inputs":["briefs/durable-fs-minimal-reviewer.md"],"outputs":["briefs/durable-fs-minimal-review.json"],"hook":false},
+    {"id":"step-3","skill":"roster-qa","inputs":["briefs/durable-fs-minimal-qa-scope.md"],"outputs":["briefs/durable-fs-minimal-qa.md"],"hook":false}
+  ],
+  "quality_gates": {"build":"dune build","test":"dune runtest","lint":"dune build @fmt"}
+}

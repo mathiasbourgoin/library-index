@@ -12,4 +12,5 @@
   threads.posix
   mcp-kit
   mcp-kit.stdio
-  ocaml-manifest))
+  ocaml-manifest
+  durable_fs))

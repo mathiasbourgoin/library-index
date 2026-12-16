@@ -1,3 +1,7 @@
+include Durable_fs
+(* Compatibility façade. The implementation is owned by the minimal
+   [durable_fs] package. *)
+(*
 let write_all fd s =
   let b = Bytes.unsafe_of_string s in
   let rec go off =
@@ -77,3 +81,4 @@ module For_testing = struct
   let write_all = write_all
   let fsync_directory = fsync_directory
 end
+*)

@@ -1,0 +1,31 @@
+{
+  "task": "durable-fs-minimal",
+  "mode": "full",
+  "current_phase": "implement",
+  "events": [
+    {
+      "phase": "intake",
+      "outcome": "VALIDATED",
+      "at": "2026-12-16T05:40:00+01:00",
+      "by": "human-gate"
+    },
+    {
+      "phase": "spec",
+      "outcome": "VALIDATED",
+      "at": "2026-12-16T05:55:00+01:00",
+      "by": "human-gate"
+    },
+    {
+      "phase": "plan",
+      "outcome": "COMPLETED",
+      "at": "2026-12-16T06:10:00+01:00",
+      "by": "human-gate"
+    },
+    {
+      "phase": "implement",
+      "outcome": "COMPLETED",
+      "at": "2026-12-16T06:20:00+01:00",
+      "by": "roster-implement"
+    }
+  ]
+}

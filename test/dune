@@ -97,3 +97,8 @@
   (env_var LIBRARY_INDEX_DATA)
   (env_var XDG_DATA_HOME)
   (env_var HOME)))
+
+(test
+ (name test_durable_fs)
+ (modules test_durable_fs)
+ (libraries durable_fs alcotest unix))
