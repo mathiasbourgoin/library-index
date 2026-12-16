@@ -130,7 +130,26 @@ let acquire target =
   if already_held then Error Contended
   else
     try
+      let before =
+        match Unix.lstat target.lock_path with
+        | st when st.st_kind = S_REG -> Some st
+        | st when st.st_kind = S_LNK -> raise (Invalid_argument "lock path is a symlink")
+        | _ -> raise (Invalid_argument "lock path is not a regular file")
+        | exception Unix.Unix_error (ENOENT, _, _) -> None
+      in
       let fd = Unix.openfile target.lock_path [ O_RDWR; O_CREAT; O_CLOEXEC ] 0o600 in
+      let opened = Unix.fstat fd in
+      let named = Unix.lstat target.lock_path in
+      if
+        named.st_kind <> S_REG || opened.st_dev <> named.st_dev
+        || opened.st_ino <> named.st_ino
+        ||
+        match before with
+        | None -> false
+        | Some st -> st.st_dev <> opened.st_dev || st.st_ino <> opened.st_ino
+      then (
+        Unix.close fd;
+        raise (Invalid_argument "lock path identity changed"));
       match Unix.lockf fd F_TLOCK 0 with
       | () -> Ok { target_path = target.path; fd; released = false }
       | exception Unix.Unix_error ((EACCES | EAGAIN), _, _) ->
@@ -195,16 +214,19 @@ let read_decoded authority target decode =
 let atomic_write ?perm path contents =
   atomic_write_with default_operations ?perm path contents
 
-let protected_write ?perm authority target contents =
+let protected_write_with operations ?perm authority target contents =
   match check authority target with
   | Error e -> Error e
   | Ok () -> (
       try
-        atomic_write_with default_operations ?perm target.path contents;
+        atomic_write_with operations ?perm target.path contents;
         Ok ()
       with
       | Published_but_not_durable e -> Error (Published_uncertain e)
       | e -> Error (Io_error e))
+
+let protected_write ?perm authority target contents =
+  protected_write_with default_operations ?perm authority target contents
 
 module For_testing = struct
   type nonrec operations = operations = {
@@ -215,6 +237,10 @@ module For_testing = struct
   }
 
   let atomic_write_with = atomic_write_with
+
+  let protected_write_with operations authority target contents =
+    protected_write_with operations authority target contents
+
   let write_all = write_all
   let fsync_directory = fsync_directory
 end

@@ -1,7 +1,7 @@
 {
   "task": "durable-fs-minimal",
   "mode": "full",
-  "current_phase": "review",
+  "current_phase": "implement",
   "events": [
     {
       "phase": "intake",
@@ -32,6 +32,12 @@
       "outcome": "NO-GO",
       "at": "2026-12-16T06:25:00+01:00",
       "by": "roster-review"
+    },
+    {
+      "phase": "implement",
+      "outcome": "COMPLETED",
+      "at": "2026-12-16T06:35:00+01:00",
+      "by": "roster-implement"
     }
   ]
 }

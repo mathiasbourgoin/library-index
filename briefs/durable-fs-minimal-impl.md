@@ -37,3 +37,14 @@ Review ENOENT provenance, same-process registry cleanup, fork/exec lock semantic
 ## Identified out-of-scope
 
 Hostile writers that ignore the advisory lock, Windows, descriptor-relative C stubs, baker record formats, and signer policy remain outside this package.
+
+## Ratchet
+
+- **Finding:** lock-symlink-follow
+  **Check:** `test/test_durable_fs.ml` (`lock symlink`)
+  **Red command:** `dune exec test/test_durable_fs.exe -- test durable-fs process-lock 1`
+  **check_encodable:** true
+- **Finding:** protected-publication-check-vacuous
+  **Check:** `test/test_durable_fs.ml` (`protected publication boundary`)
+  **Red command:** `dune exec test/test_durable_fs.exe -- test durable-fs atomic-write`
+  **check_encodable:** true

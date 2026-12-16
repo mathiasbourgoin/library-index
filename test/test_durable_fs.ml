@@ -61,6 +61,32 @@ let authority () =
   | _ -> Alcotest.fail "mismatch accepted");
   release a
 
+let lock_symlink () =
+  with_temp_dir @@ fun dir ->
+  let r = get (root dir) in
+  let t = get (target r "state") in
+  Unix.symlink "/tmp/durable-fs-attacker-lock" (Filename.concat dir "state.lock");
+  Alcotest.(check bool) "lock symlink rejected" true (Result.is_error (acquire t))
+
+let atomic_boundary () =
+  with_temp_dir @@ fun dir ->
+  let r = get (root dir) in
+  let t = get (target r "state") in
+  let a = get (acquire t) in
+  let base =
+    For_testing.
+      {
+        write_all;
+        fsync_file = Unix.fsync;
+        rename = Unix.rename;
+        fsync_directory = (fun _ -> raise (Failure "directory sync"));
+      }
+  in
+  (match For_testing.protected_write_with base a t "new" with
+  | Error (Published_uncertain _) -> ()
+  | _ -> Alcotest.fail "post-rename uncertainty was not preserved");
+  release a
+
 let process_lock () =
   with_temp_dir @@ fun dir ->
   let r = get (root dir) in
@@ -90,6 +116,9 @@ let () =
       ( "process-lock",
         [
           Alcotest.test_case "authority" `Quick authority;
+          Alcotest.test_case "lock symlink" `Quick lock_symlink;
           Alcotest.test_case "subprocess" `Quick process_lock;
         ] );
+      ( "atomic-write",
+        [ Alcotest.test_case "protected publication boundary" `Quick atomic_boundary ] );
     ]

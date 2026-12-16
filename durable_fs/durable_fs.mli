@@ -47,6 +47,10 @@ module For_testing : sig
   }
 
   val atomic_write_with : operations -> ?perm:int -> string -> string -> unit
+
+  val protected_write_with :
+    operations -> authority -> target -> string -> (unit, error) result
+
   val write_all : Unix.file_descr -> string -> unit
   val fsync_directory : string -> unit
 end
