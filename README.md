@@ -21,7 +21,7 @@ The repository root is the opam package `library_index`: the library `library_in
 opam pin add library_index git+https://<this repository>.git#<commit>
 ```
 
-`mcp-kit` 0.1.0 is not in the opam repository: pin `mcp-kit` from its upstream repository first
+`mcp-kit` (0.1.0 or any 0.2.x) is not in the opam repository: pin `mcp-kit` from its upstream repository first
 (`opam pin add -n mcp-kit <its git URL>#<commit>`; the code uses Server, Tool with make_with_progress,
 Resource_template, Prompt, Completion and Mcp_kit_stdio).
 
