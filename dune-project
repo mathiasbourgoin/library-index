@@ -31,7 +31,9 @@
   (ptime
    (>= 1.1.0))
   (mcp-kit
-   (= 0.1.0))
+   (and
+    (>= 0.1.0)
+    (< 0.3.0)))
   ocaml-manifest
   (alcotest :with-test)))
 
